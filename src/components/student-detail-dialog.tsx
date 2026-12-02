@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
@@ -110,9 +111,11 @@ const AFFILIATIONS = [
 
 export function StudentDetailDialog({
   studentId,
+  classId,
   onOpenChange,
 }: {
   studentId: Id<"students"> | null;
+  classId: Id<"classes"> | null;
   onOpenChange: (open: boolean) => void;
 }) {
   const [asOf] = useState(() => {
@@ -131,10 +134,13 @@ export function StudentDetailDialog({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const router = useRouter();
+  const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
     setEditing(false);
     setDraft(null);
+    setReportOpen(false);
   }, [studentId]);
 
   function startEdit() {
@@ -277,6 +283,38 @@ export function StudentDetailDialog({
           <DialogDescription>
             Class, fees, and amount due stay as they are.
           </DialogDescription>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!profile || !studentId}
+              onClick={() => setReportOpen(true)}
+            >
+              Academic report
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!profile || !studentId}
+              onClick={() => {
+                if (!studentId) {
+                  return;
+                }
+                const params = new URLSearchParams();
+                params.set("student", studentId);
+                if (classId) {
+                  params.set("class", classId);
+                }
+                setReportOpen(false);
+                onOpenChange(false);
+                router.push(`/admin/fees?${params.toString()}`);
+              }}
+            >
+              Payment record
+            </Button>
+          </div>
         </DialogHeader>
         {editing ? (
           <div className="absolute top-2 right-12 flex gap-2">
@@ -641,6 +679,15 @@ export function StudentDetailDialog({
           </div>
         )}
       </DialogContent>
+      <AcademicReportDialog
+        open={reportOpen && studentId !== null}
+        studentId={studentId}
+        classId={classId}
+        studentName={profile?.fullName ?? ""}
+        admissionNumber={profile?.admissionNumber ?? ""}
+        onOpenChange={setReportOpen}
+        onLeave={() => onOpenChange(false)}
+      />
     </Dialog>
   );
 }
@@ -682,5 +729,106 @@ function Field({
       </Label>
       {children}
     </div>
+  );
+}
+
+const ACADEMIC_LINKS = [
+  {
+    label: "Periodic test 1",
+    path: "/report-cards",
+    category: "class_test_1",
+    className:
+      "border-sky-400/80 bg-sky-100 text-sky-950 hover:bg-sky-200 dark:border-sky-500/70 dark:bg-sky-950 dark:text-sky-50 dark:hover:bg-sky-900",
+  },
+  {
+    label: "Half yearly",
+    path: "/report-cards",
+    category: "half_yearly",
+    className:
+      "border-amber-400/80 bg-amber-100 text-amber-950 hover:bg-amber-200 dark:border-amber-500/70 dark:bg-amber-950 dark:text-amber-50 dark:hover:bg-amber-900",
+  },
+  {
+    label: "Periodic test 2",
+    path: "/report-cards",
+    category: "class_test_2",
+    className:
+      "border-violet-400/80 bg-violet-100 text-violet-950 hover:bg-violet-200 dark:border-violet-500/70 dark:bg-violet-950 dark:text-violet-50 dark:hover:bg-violet-900",
+  },
+  {
+    label: "Annuals",
+    path: "/report-cards",
+    category: "annuals",
+    className:
+      "border-emerald-400/80 bg-emerald-100 text-emerald-950 hover:bg-emerald-200 dark:border-emerald-500/70 dark:bg-emerald-950 dark:text-emerald-50 dark:hover:bg-emerald-900",
+  },
+  {
+    label: "Monthly tests",
+    path: "/monthly-tests",
+    category: "",
+    className:
+      "border-rose-400/80 bg-rose-100 text-rose-950 hover:bg-rose-200 dark:border-rose-500/70 dark:bg-rose-950 dark:text-rose-50 dark:hover:bg-rose-900",
+  },
+] as const;
+
+function AcademicReportDialog({
+  open,
+  studentId,
+  classId,
+  studentName,
+  admissionNumber,
+  onOpenChange,
+  onLeave,
+}: {
+  open: boolean;
+  studentId: Id<"students"> | null;
+  classId: Id<"classes"> | null;
+  studentName: string;
+  admissionNumber: string;
+  onOpenChange: (open: boolean) => void;
+  onLeave: () => void;
+}) {
+  const router = useRouter();
+  const heading = [studentName, admissionNumber].filter(Boolean).join(" · ");
+
+  function openDestination(option: (typeof ACADEMIC_LINKS)[number]) {
+    if (!studentId) {
+      return;
+    }
+    const params = new URLSearchParams();
+    params.set("student", studentId);
+    if (classId) {
+      params.set("class", classId);
+    }
+    if (option.category) {
+      params.set("category", option.category);
+    }
+    onOpenChange(false);
+    onLeave();
+    router.push(`${option.path}?${params.toString()}`);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader className="pr-8">
+          <DialogTitle>
+            {heading ? `Academic report · ${heading}` : "Academic report"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="grid gap-2">
+          {ACADEMIC_LINKS.map((option) => (
+            <Button
+              key={option.label}
+              type="button"
+              variant="outline"
+              className={`h-12 w-full justify-start px-4 text-base font-semibold ${option.className}`}
+              onClick={() => openDestination(option)}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

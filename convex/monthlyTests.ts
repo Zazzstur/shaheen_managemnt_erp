@@ -48,9 +48,9 @@ function parseMonth(month: string) {
 
 function assertPastTestMonth(month: string) {
   const value = parseMonth(month);
-  if (value >= currentIstMonthIndex()) {
+  if (value > currentIstMonthIndex()) {
     throw new ConvexError(
-      "This month's test is entered next month. Choose an earlier month.",
+      "Future months are not open yet. Choose this month or an earlier one.",
     );
   }
 }

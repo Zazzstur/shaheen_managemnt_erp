@@ -12,6 +12,7 @@ import {
   Boxes,
   Bus,
   CalendarCheck,
+  CalendarClock,
   CalendarDays,
   CalendarRange,
   CalendarOff,
@@ -140,14 +141,8 @@ const NAV_GROUPS = [
       },
       {
         href: "/report-cards",
-        label: "Report cards",
-        icon: FileText,
-        roles: ["super_admin", "teacher"],
-      },
-      {
-        href: "/monthly-tests",
-        label: "Monthly tests",
-        icon: BookOpenCheck,
+        label: "Exam management",
+        icon: CalendarClock,
         roles: ["super_admin", "teacher"],
       },
     ],
@@ -250,6 +245,27 @@ const STAFF_LINKS = [
   },
 ] as const;
 
+const EXAM_LINKS = [
+  {
+    href: "/report-cards",
+    label: "Report cards",
+    icon: FileText,
+    roles: ["super_admin", "teacher"],
+  },
+  {
+    href: "/exam-schedule",
+    label: "Exam schedule",
+    icon: CalendarClock,
+    roles: ["super_admin"],
+  },
+  {
+    href: "/monthly-tests",
+    label: "Monthly tests",
+    icon: BookOpenCheck,
+    roles: ["super_admin", "teacher"],
+  },
+] as const;
+
 const STOCK_LINKS = [
   {
     href: "/stock/add",
@@ -320,6 +336,9 @@ function childLinksFor(item: { href: string; label: string }) {
   }
   if (item.label === "Stock management") {
     return STOCK_LINKS;
+  }
+  if (item.label === "Exam management") {
+    return EXAM_LINKS;
   }
   return null;
 }
@@ -738,6 +757,99 @@ function StockNav({
   );
 }
 
+function ExamNav({
+  role,
+  staffRole,
+  onNavigate,
+}: {
+  role: string;
+  staffRole?: string;
+  onNavigate?: () => void;
+}) {
+  const pathname = usePathname();
+  const links = EXAM_LINKS.filter((item) =>
+    canOpenNavItem(item, role, staffRole),
+  );
+  const sectionActive = links.some((item) => pathname === item.href);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (sectionActive) {
+      setOpen(true);
+    }
+  }, [sectionActive]);
+
+  if (links.length === 0) {
+    return null;
+  }
+
+  const parentActive = !open && sectionActive;
+
+  function toggle() {
+    setOpen((value) => !value);
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div
+        className={cn(
+          "flex cursor-pointer items-center rounded-lg",
+          parentActive
+            ? "bg-white/10 text-sidebar-primary shadow-[inset_3px_0_0_0_var(--sidebar-primary)]"
+            : "text-sidebar-foreground hover:bg-white/8",
+        )}
+        onClick={toggle}
+      >
+        <CalendarClock className="ml-3 size-4 shrink-0" />
+        <span
+          className={cn(
+            "px-2 py-2 text-sm font-medium",
+            parentActive
+              ? "text-sidebar-accent-foreground"
+              : "text-sidebar-foreground",
+          )}
+        >
+          Exam management
+        </span>
+        <button
+          type="button"
+          className="mr-1 ml-auto rounded-md p-1.5 text-sidebar-foreground/80 hover:bg-white/10"
+          aria-expanded={open}
+          aria-label={
+            open ? "Collapse Exam management" : "Expand Exam management"
+          }
+          onClick={(event) => {
+            event.stopPropagation();
+            toggle();
+          }}
+        >
+          <ChevronDown
+            className={cn(
+              "size-4 transition-transform",
+              open ? "rotate-180" : "rotate-0",
+            )}
+          />
+        </button>
+      </div>
+      {open
+        ? links.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <SubNavLink
+                key={item.href}
+                href={item.href}
+                label={item.label}
+                icon={item.icon}
+                active={active}
+                onNavigate={onNavigate}
+              />
+            );
+          })
+        : null}
+    </div>
+  );
+}
+
 function NavLinks({
   role,
   staffRole,
@@ -772,6 +884,16 @@ function NavLinks({
               if (item.href === "/students") {
                 return (
                   <StudentsNav
+                    key={item.href}
+                    role={role}
+                    staffRole={staffRole}
+                    onNavigate={onNavigate}
+                  />
+                );
+              }
+              if (item.label === "Exam management") {
+                return (
+                  <ExamNav
                     key={item.href}
                     role={role}
                     staffRole={staffRole}

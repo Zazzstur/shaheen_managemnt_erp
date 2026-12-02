@@ -1,6 +1,7 @@
 "use client";
 
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "@convex/_generated/api";
@@ -55,10 +56,9 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
-function previousTestMonth(now = Date.now()) {
+function currentTestMonth(now = Date.now()) {
   const ist = new Date(now + IST_OFFSET_MS);
-  const shifted = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - 1, 1));
-  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 };
+  return { year: ist.getUTCFullYear(), month: ist.getUTCMonth() + 1 };
 }
 
 function shiftMonth(year: number, month: number, delta: number) {
@@ -76,6 +76,21 @@ function monthIndex(year: number, month: number) {
 
 function monthLabel(year: number, month: number) {
   return `${MONTH_NAMES[month - 1]} ${year}`;
+}
+
+function useScrollToStudent(studentId: string | null, ready: boolean) {
+  const scrolled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !studentId || scrolled.current === studentId) {
+      return;
+    }
+    const node = document.getElementById(`student-row-${studentId}`);
+    if (!node) {
+      return;
+    }
+    scrolled.current = studentId;
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [ready, studentId]);
 }
 
 function formatMonthKey(month: string) {
@@ -168,7 +183,7 @@ function MonthPicker({
   month: number;
   onChange: (next: { year: number; month: number }) => void;
 }) {
-  const latest = previousTestMonth();
+  const latest = currentTestMonth();
   const earliest = shiftMonth(latest.year, latest.month, -35);
   const atLatest = monthIndex(year, month) >= monthIndex(latest.year, latest.month);
   const atEarliest = monthIndex(year, month) <= monthIndex(earliest.year, earliest.month);
@@ -180,7 +195,7 @@ function MonthPicker({
           {monthLabel(year, month)}
         </p>
         <p className="text-xs text-muted-foreground">
-          Marks are entered the following month.
+          Marks are entered in the same month.
         </p>
       </div>
       <div className="flex shrink-0 gap-1">
@@ -214,11 +229,15 @@ function MarksEditor({
   subjectId,
   month,
   title,
+  focusStudentId = null,
+  pinStudent = false,
 }: {
   classId: Id<"classes">;
   subjectId: Id<"subjects">;
   month: string;
   title: string;
+  focusStudentId?: string | null;
+  pinStudent?: boolean;
 }) {
   const sheet = useQuery(api.monthlyTests.sheet, { classId, subjectId, month });
   const saveMarks = useMutation(api.monthlyTests.save);
@@ -229,6 +248,13 @@ function MarksEditor({
   const formKey = `${classId}:${subjectId}:${month}:${rosterKey}`;
   const scoresReady = sheet !== undefined && seededKey === formKey;
   const maxMarks = sheet?.maxMarks ?? MAX_MARKS;
+  useScrollToStudent(
+    focusStudentId,
+    Boolean(
+      pinStudent &&
+        sheet?.students.some((student) => student.studentId === focusStudentId),
+    ),
+  );
 
   useEffect(() => {
     if (!sheet || seededKey === formKey) {
@@ -301,7 +327,16 @@ function MarksEditor({
             {sheet.students.map((student) => (
               <div
                 key={student.studentId}
-                className="grid gap-2 border-b pb-3 sm:grid-cols-[minmax(0,1fr)_9rem] sm:items-center"
+                id={
+                  pinStudent && student.studentId === focusStudentId
+                    ? `student-row-${student.studentId}`
+                    : undefined
+                }
+                className={`grid gap-2 border-b pb-3 sm:grid-cols-[minmax(0,1fr)_9rem] sm:items-center ${
+                  student.studentId === focusStudentId
+                    ? "rounded-md bg-amber-100 px-2 ring-2 ring-amber-500"
+                    : ""
+                }`}
               >
                 <div className="min-w-0">
                   <p className="font-medium">{student.studentName}</p>
@@ -344,7 +379,10 @@ function MarksEditor({
 
 function TeacherMonthlyTests() {
   const assignments = useQuery(api.monthlyTests.entryOptions);
-  const initial = previousTestMonth();
+  const searchParams = useSearchParams();
+  const focusStudentId = searchParams.get("student");
+  const focusApplied = useRef(false);
+  const initial = currentTestMonth();
   const [year, setYear] = useState(initial.year);
   const [monthNumber, setMonthNumber] = useState(initial.month);
   const [classId, setClassId] = useState<Id<"classes"> | "">("");
@@ -399,14 +437,25 @@ function TeacherMonthlyTests() {
     }
   }, [assignments, classId, subjectId]);
 
+  useEffect(() => {
+    if (focusApplied.current || assignments === undefined) {
+      return;
+    }
+    focusApplied.current = true;
+    const classParam = searchParams.get("class");
+    if (classParam && assignments.some((item) => item.classId === classParam)) {
+      setClassId(classParam as Id<"classes">);
+    }
+  }, [assignments, searchParams]);
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Monthly tests</h1>
         <p className="text-sm text-muted-foreground">
           Choose a class and a subject you teach, then the test month. Enter
-          only the subjects you teach. The month starts on last month, because
-          those marks are entered the following month.
+          only the subjects you teach. Marks are entered in the same month as
+          the test.
         </p>
       </div>
       <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
@@ -505,6 +554,8 @@ function TeacherMonthlyTests() {
               subjectId={subjectId}
               month={month}
               title={`${selectedSubject.subjectName} · ${monthLabel(year, monthNumber)}`}
+              focusStudentId={focusStudentId}
+              pinStudent
             />
           ) : null}
         </div>
@@ -630,7 +681,10 @@ function StudentHistoryDialog({
 
 function OfficeMonthlyTests({ canEdit }: { canEdit: boolean }) {
   const classes = useQuery(api.monthlyTests.recordClasses);
-  const initial = previousTestMonth();
+  const searchParams = useSearchParams();
+  const focusStudentId = searchParams.get("student");
+  const focusApplied = useRef(false);
+  const initial = currentTestMonth();
   const [year, setYear] = useState(initial.year);
   const [monthNumber, setMonthNumber] = useState(initial.month);
   const [classId, setClassId] = useState<Id<"classes"> | "">("");
@@ -670,6 +724,22 @@ function OfficeMonthlyTests({ canEdit }: { canEdit: boolean }) {
       setSubjectId("");
     }
   }, [record, subjectId, enterableSubjects]);
+
+  useEffect(() => {
+    if (focusApplied.current || classes === undefined) {
+      return;
+    }
+    focusApplied.current = true;
+    const classParam = searchParams.get("class");
+    if (classParam && classes.some((item) => item.classId === classParam)) {
+      setClassId(classParam as Id<"classes">);
+    }
+  }, [classes, searchParams]);
+
+  useScrollToStudent(
+    focusStudentId,
+    students.some((student) => student.studentId === focusStudentId),
+  );
 
   return (
     <div className="space-y-6">
@@ -787,6 +857,7 @@ function OfficeMonthlyTests({ canEdit }: { canEdit: boolean }) {
           subjectId={subjectId}
           month={month}
           title={`${selectedSubject?.subjectName ?? "Subject"} · ${monthLabel(year, monthNumber)}`}
+          focusStudentId={focusStudentId}
         />
       ) : null}
 
@@ -842,7 +913,19 @@ function OfficeMonthlyTests({ canEdit }: { canEdit: boolean }) {
                       </TableHeader>
                       <TableBody>
                         {students.map((student) => (
-                          <TableRow key={student.studentId}>
+                          <TableRow
+                            key={student.studentId}
+                            id={
+                              student.studentId === focusStudentId
+                                ? `student-row-${student.studentId}`
+                                : undefined
+                            }
+                            className={
+                              student.studentId === focusStudentId
+                                ? "bg-amber-100 hover:bg-amber-100"
+                                : undefined
+                            }
+                          >
                             <TableCell className="font-medium">
                               <button
                                 type="button"

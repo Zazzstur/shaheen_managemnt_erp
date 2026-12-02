@@ -75,6 +75,8 @@ export default function StudentsDirectoryPage() {
   const [expandedId, setExpandedId] = useState<Id<"students"> | null>(null);
   const [selectedStudentId, setSelectedStudentId] =
     useState<Id<"students"> | null>(null);
+  const [selectedClassId, setSelectedClassId] =
+    useState<Id<"classes"> | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<{
     created: number;
@@ -574,7 +576,10 @@ export default function StudentsDirectoryPage() {
                           <button
                             type="button"
                             className="text-left hover:underline"
-                            onClick={() => setSelectedStudentId(row.studentId)}
+                            onClick={() => {
+                              setSelectedStudentId(row.studentId);
+                              setSelectedClassId(row.classId);
+                            }}
                           >
                             <div className="font-medium">{row.studentName}</div>
                             <div className="text-xs text-muted-foreground">
@@ -656,9 +661,11 @@ export default function StudentsDirectoryPage() {
       {viewAdmin ? (
         <StudentDetailDialog
           studentId={selectedStudentId}
+          classId={selectedClassId}
           onOpenChange={(open) => {
             if (!open) {
               setSelectedStudentId(null);
+              setSelectedClassId(null);
             }
           }}
         />

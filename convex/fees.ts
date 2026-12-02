@@ -1248,6 +1248,67 @@ export const exportRows = query({
   },
 });
 
+export const paymentHistory = query({
+  args: { studentId: v.id("students") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      studentName: v.string(),
+      admissionNumber: v.string(),
+      payments: v.array(
+        v.object({
+          id: v.id("feePayments"),
+          paidOn: v.string(),
+          kind: v.union(v.literal("academic"), v.literal("transport")),
+          amount: v.number(),
+          mode: v.optional(paymentModeValidator),
+          note: v.optional(v.string()),
+          discountAmount: v.optional(v.number()),
+          discountReason: v.optional(v.string()),
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireSchoolViewer(ctx);
+    const student = await ctx.db.get("students", args.studentId);
+    if (!student) {
+      return null;
+    }
+    const payments = await ctx.db
+      .query("feePayments")
+      .withIndex("by_student", (q) => q.eq("studentId", student._id))
+      .take(200);
+    const sorted = [...payments].sort((left, right) => {
+      const byDate = right.paidOn.localeCompare(left.paidOn);
+      if (byDate !== 0) {
+        return byDate;
+      }
+      return right._creationTime - left._creationTime;
+    });
+    return {
+      studentName: studentName(student),
+      admissionNumber: student.admissionNumber,
+      payments: sorted.map((payment) => ({
+        id: payment._id,
+        paidOn: payment.paidOn,
+        kind: payment.kind,
+        amount: payment.amount,
+        ...(payment.mode ? { mode: payment.mode } : {}),
+        ...(payment.note ? { note: payment.note } : {}),
+        ...(payment.discountAmount
+          ? {
+              discountAmount: payment.discountAmount,
+              ...(payment.discountReason
+                ? { discountReason: payment.discountReason }
+                : {}),
+            }
+          : {}),
+      })),
+    };
+  },
+});
+
 export const invoiceMessage = query({
   args: {},
   returns: v.string(),

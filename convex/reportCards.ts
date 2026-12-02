@@ -758,12 +758,19 @@ export const saveCategoryMarks = mutation({
 
 const printCellValidator = v.union(v.number(), v.literal("AB"), v.null());
 
+const printPartValidator = v.object({
+  label: v.string(),
+  total: printCellValidator,
+  maxMarks: v.number(),
+});
+
 const printLineValidator = v.object({
   subjectId: v.id("subjects"),
   subjectName: v.string(),
   total: printCellValidator,
   maxMarks: v.number(),
   detail: v.optional(v.string()),
+  parts: v.optional(v.array(printPartValidator)),
 });
 
 const printCategoryValidator = v.union(
@@ -780,7 +787,7 @@ const printViews = {
   },
   half_yearly: {
     title: "Half yearly",
-    parts: ["written_1", "notebook_1", "enrichment_1"],
+    parts: ["written_1", "class_test_1", "enrichment_1", "notebook_1"],
   },
   class_test_2: {
     title: "Periodic test 2",
@@ -788,15 +795,17 @@ const printViews = {
   },
   annuals: {
     title: "Annuals",
-    parts: ["written_2", "notebook_2", "enrichment_2"],
+    parts: ["written_2", "class_test_2", "enrichment_2", "notebook_2"],
   },
 } as const satisfies Record<string, { title: string; parts: readonly CategoryId[] }>;
 
 const bundlePartLabel: Partial<Record<CategoryId, string>> = {
   written_1: "Written",
+  class_test_1: "Periodic test",
   notebook_1: "Notebook",
   enrichment_1: "Subject enrichment",
   written_2: "Written",
+  class_test_2: "Periodic test",
   notebook_2: "Notebook",
   enrichment_2: "Subject enrichment",
 };
@@ -1007,7 +1016,17 @@ export const printableReport = query({
           subjectName: subjectNames.get(subjectId) ?? "Unknown subject",
           total: combined.total,
           maxMarks: combined.maxMarks,
-          ...(combined.detail ? { detail: combined.detail } : {}),
+          ...(view.parts.length > 1
+            ? {
+                parts: partCells.map((cell) => ({
+                  label: cell.label,
+                  total: cell.total,
+                  maxMarks: cell.maxMarks,
+                })),
+              }
+            : combined.detail
+              ? { detail: combined.detail }
+              : {}),
         });
       }
       lines.sort((a, b) => a.subjectName.localeCompare(b.subjectName));
@@ -1037,6 +1056,323 @@ export const printableReport = query({
       classLabel: `${classroom.name} ${classroom.section}`.trim(),
       categoryTitle: view.title,
       students: rows,
+    };
+  },
+});
+
+const studentReportCategories = [
+  "class_test_1",
+  "half_yearly",
+  "class_test_2",
+  "annuals",
+] as const;
+
+const studentReportPartValidator = v.object({
+  label: v.string(),
+  total: printCellValidator,
+  maxMarks: v.number(),
+});
+
+const studentReportLineValidator = v.object({
+  classLabel: v.string(),
+  subjectName: v.string(),
+  total: v.union(v.number(), v.literal("AB")),
+  maxMarks: v.number(),
+  parts: v.optional(v.array(studentReportPartValidator)),
+});
+
+const CLASS_SCAN_LIMIT = 12;
+
+function roomLabel(classroom: { name: string; section: string }) {
+  return `${classroom.name} ${classroom.section}`.trim();
+}
+
+export const studentAcademicReport = query({
+  args: { studentId: v.id("students") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      studentName: v.string(),
+      admissionNumber: v.string(),
+      categories: v.array(
+        v.object({
+          id: v.union(
+            v.literal("class_test_1"),
+            v.literal("half_yearly"),
+            v.literal("class_test_2"),
+            v.literal("annuals"),
+          ),
+          title: v.string(),
+          lines: v.array(studentReportLineValidator),
+        }),
+      ),
+      monthlyMaxMarks: v.number(),
+      monthly: v.array(
+        v.object({
+          month: v.string(),
+          rows: v.array(
+            v.object({
+              classLabel: v.string(),
+              subjectName: v.string(),
+              marksObtained: storedMarkValidator,
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireSchoolViewer(ctx);
+    const student = await ctx.db.get("students", args.studentId);
+    if (!student) {
+      return null;
+    }
+
+    const classIds: Id<"classes">[] = [];
+    function addClass(classId: Id<"classes">) {
+      if (!classIds.includes(classId)) {
+        classIds.push(classId);
+      }
+    }
+    const ownMarks = await ctx.db
+      .query("marks")
+      .withIndex("by_student", (q) => q.eq("studentId", student._id))
+      .take(500);
+    const seenExams = new Set<string>();
+    for (const mark of ownMarks) {
+      if (seenExams.has(mark.examId)) {
+        continue;
+      }
+      seenExams.add(mark.examId);
+      const exam = await ctx.db.get("exams", mark.examId);
+      if (exam) {
+        addClass(exam.classId);
+      }
+    }
+    addClass(student.classId);
+    const changes = await ctx.db
+      .query("classChanges")
+      .withIndex("by_student", (q) => q.eq("studentId", student._id))
+      .take(40);
+    for (const change of changes) {
+      addClass(change.fromClassId);
+      addClass(change.toClassId);
+    }
+
+    const studentId = student._id;
+    const linesByCategory = new Map<
+      (typeof studentReportCategories)[number],
+      Array<{
+        classLabel: string;
+        subjectName: string;
+        total: number | "AB";
+        maxMarks: number;
+        parts?: Array<{
+          label: string;
+          total: number | "AB" | null;
+          maxMarks: number;
+        }>;
+      }>
+    >();
+    for (const categoryId of studentReportCategories) {
+      linesByCategory.set(categoryId, []);
+    }
+
+    for (const classId of classIds.slice(0, CLASS_SCAN_LIMIT)) {
+      const classroom = await ctx.db.get("classes", classId);
+      if (!classroom) {
+        continue;
+      }
+      const classLabel = roomLabel(classroom);
+      const exams = await ctx.db
+        .query("exams")
+        .withIndex("by_class", (q) => q.eq("classId", classId))
+        .take(categoryExamScan);
+      const markByExam = new Map<string, Doc<"marks"> | null>();
+      async function markFor(examId: Id<"exams">) {
+        const cached = markByExam.get(examId);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const row = await ctx.db
+          .query("marks")
+          .withIndex("by_exam_and_student", (q) =>
+            q.eq("examId", examId).eq("studentId", studentId),
+          )
+          .unique();
+        markByExam.set(examId, row);
+        return row;
+      }
+      function examsBySubject(target: ExamTitleMeta) {
+        const bySubject = new Map<
+          (typeof exams)[number]["subjectId"],
+          (typeof exams)[number]
+        >();
+        const subjectIds = new Set(
+          exams
+            .filter((exam) => matchesCategory(exam.title, target))
+            .map((exam) => exam.subjectId),
+        );
+        for (const subjectId of subjectIds) {
+          const exam = pickCategoryExam(
+            exams.filter((item) => item.subjectId === subjectId),
+            target,
+          );
+          if (exam) {
+            bySubject.set(subjectId, exam);
+          }
+        }
+        return bySubject;
+      }
+
+      for (const categoryId of studentReportCategories) {
+        const view = printViews[categoryId];
+        const dedicatedExam = new Map<
+          CategoryId,
+          ReturnType<typeof examsBySubject>
+        >();
+        for (const part of view.parts) {
+          dedicatedExam.set(part, examsBySubject(categoryMeta[part]));
+        }
+        const legacyTerms = [
+          ...new Set(
+            view.parts.flatMap((part) => {
+              const source = legacyRead[part];
+              return source ? [source.term] : [];
+            }),
+          ),
+        ];
+        const legacyExam = new Map<
+          keyof typeof legacyTermMeta,
+          ReturnType<typeof examsBySubject>
+        >();
+        for (const term of legacyTerms) {
+          legacyExam.set(term, examsBySubject(legacyTermMeta[term]));
+        }
+        const subjectIds = [
+          ...new Set([
+            ...view.parts.flatMap((part) => [
+              ...(dedicatedExam.get(part)?.keys() ?? []),
+            ]),
+            ...legacyTerms.flatMap((term) => [
+              ...(legacyExam.get(term)?.keys() ?? []),
+            ]),
+          ]),
+        ];
+        const bucket = linesByCategory.get(categoryId) ?? [];
+        for (const subjectId of subjectIds) {
+          const subject = await ctx.db.get("subjects", subjectId);
+          const partCells = [];
+          for (const part of view.parts) {
+            const source = legacyRead[part];
+            const dedicated = dedicatedExam.get(part)?.get(subjectId);
+            const legacyRowExam = source
+              ? legacyExam.get(source.term)?.get(subjectId)
+              : undefined;
+            const dedicatedMark = dedicated
+              ? await markFor(dedicated._id)
+              : null;
+            const legacyMark = legacyRowExam
+              ? await markFor(legacyRowExam._id)
+              : null;
+            partCells.push({
+              label: bundlePartLabel[part] ?? categoryMeta[part].title,
+              total: resolveSeparate(
+                dedicatedExam.get(part)?.has(subjectId) ?? false,
+                dedicatedMark?.marksObtained,
+                source ? legacyPart(legacyMark ?? undefined, source.part) : undefined,
+              ),
+              maxMarks: categoryMeta[part].maxMarks,
+            });
+          }
+          const combined = combineBundle(partCells);
+          if (!combined) {
+            continue;
+          }
+          bucket.push({
+            classLabel,
+            subjectName: subject?.name ?? "Unknown subject",
+            total: combined.total,
+            maxMarks: combined.maxMarks,
+            ...(view.parts.length > 1 ? { parts: partCells } : {}),
+          });
+        }
+        linesByCategory.set(categoryId, bucket);
+      }
+    }
+
+    const categories = studentReportCategories.map((categoryId) => {
+      const lines = linesByCategory.get(categoryId) ?? [];
+      lines.sort(
+        (left, right) =>
+          left.classLabel.localeCompare(right.classLabel) ||
+          left.subjectName.localeCompare(right.subjectName),
+      );
+      return {
+        id: categoryId,
+        title: printViews[categoryId].title,
+        lines,
+      };
+    });
+
+    const monthlyMarks = await ctx.db
+      .query("monthlyTestMarks")
+      .withIndex("by_student", (q) => q.eq("studentId", student._id))
+      .take(1000);
+    const tests = new Map<string, Doc<"monthlyTests"> | null>();
+    const classes = new Map<string, Doc<"classes"> | null>();
+    const subjects = new Map<string, Doc<"subjects"> | null>();
+    const grouped = new Map<
+      string,
+      { classLabel: string; subjectName: string; marksObtained: number | "AB" }[]
+    >();
+    for (const mark of monthlyMarks) {
+      let test = tests.get(mark.testId);
+      if (test === undefined) {
+        test = await ctx.db.get("monthlyTests", mark.testId);
+        tests.set(mark.testId, test);
+      }
+      if (!test) {
+        continue;
+      }
+      let classroom = classes.get(test.classId);
+      if (classroom === undefined) {
+        classroom = await ctx.db.get("classes", test.classId);
+        classes.set(test.classId, classroom);
+      }
+      let subject = subjects.get(test.subjectId);
+      if (subject === undefined) {
+        subject = await ctx.db.get("subjects", test.subjectId);
+        subjects.set(test.subjectId, subject);
+      }
+      if (!classroom || !subject) {
+        continue;
+      }
+      const rows = grouped.get(test.month) ?? [];
+      rows.push({
+        classLabel: roomLabel(classroom),
+        subjectName: subject.name,
+        marksObtained: mark.marksObtained,
+      });
+      grouped.set(test.month, rows);
+    }
+    const monthly = [...grouped.entries()]
+      .sort((left, right) => (left[0] < right[0] ? 1 : left[0] > right[0] ? -1 : 0))
+      .map(([month, rows]) => ({
+        month,
+        rows: rows.sort(
+          (left, right) =>
+            left.classLabel.localeCompare(right.classLabel) ||
+            left.subjectName.localeCompare(right.subjectName),
+        ),
+      }));
+
+    return {
+      studentName: studentName(student),
+      admissionNumber: student.admissionNumber,
+      categories,
+      monthlyMaxMarks: 20,
+      monthly,
     };
   },
 });

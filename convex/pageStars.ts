@@ -41,6 +41,7 @@ const STAR_RULES: readonly StarRule[] = [
     staffRoles: ["incharge"],
   },
   { path: "/report-cards", roles: ["super_admin", "teacher"] },
+  { path: "/exam-schedule", roles: ["super_admin"] },
   { path: "/monthly-tests", roles: ["super_admin", "teacher"] },
   { path: "/transport", roles: ["super_admin"] },
   { path: "/fuel", roles: ["super_admin"] },

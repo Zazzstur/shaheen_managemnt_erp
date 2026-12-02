@@ -205,6 +205,22 @@ export default defineSchema({
     .index("by_student", ["studentId"])
     .index("by_exam_and_student", ["examId", "studentId"]),
 
+  examSchedule: defineTable({
+    classId: v.id("classes"),
+    category: v.union(
+      v.literal("class_test_1"),
+      v.literal("half_yearly"),
+      v.literal("class_test_2"),
+      v.literal("annuals"),
+    ),
+    date: v.string(),
+    subjectId: v.id("subjects"),
+    startTime: v.optional(v.string()),
+    endTime: v.optional(v.string()),
+  })
+    .index("by_class_and_category", ["classId", "category"])
+    .index("by_class_category_and_date", ["classId", "category", "date"]),
+
   monthlyTests: defineTable({
     classId: v.id("classes"),
     subjectId: v.id("subjects"),

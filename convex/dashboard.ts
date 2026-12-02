@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canViewSchoolAdmin, getCurrentUser, isIsoDate } from "./lib/auth";
+import { canViewSchoolAdmin, getCurrentUser, isIncharge, isIsoDate } from "./lib/auth";
 import { studentName } from "./lib/studentName";
 
 const MAX_DAYS = 190;
@@ -83,6 +83,61 @@ function withRate(counts: Counts) {
   };
 }
 
+const attendanceMark = v.union(
+  v.literal("present"),
+  v.literal("absent"),
+  v.literal("late"),
+  v.literal("unmarked"),
+);
+
+type AttendanceMark = "present" | "absent" | "late" | "unmarked";
+
+async function staffMarksByDate(ctx: QueryCtx, dates: string[]) {
+  const byDate = new Map<string, Map<Id<"users">, "present" | "absent" | "late">>();
+  for (const date of dates) {
+    const rows = await ctx.db
+      .query("staffAttendance")
+      .withIndex("by_date", (q) => q.eq("date", date))
+      .take(300);
+    const marks = new Map<Id<"users">, "present" | "absent" | "late">();
+    for (const row of rows) {
+      marks.set(row.teacherId, row.status);
+    }
+    byDate.set(date, marks);
+  }
+  return byDate;
+}
+
+function absentDaysIn(
+  byDate: Map<string, Map<Id<"users">, "present" | "absent" | "late">>,
+  teacherId: Id<"users">,
+  dates: string[],
+) {
+  let days = 0;
+  for (const date of dates) {
+    if (byDate.get(date)?.get(teacherId) === "absent") {
+      days += 1;
+    }
+  }
+  return days;
+}
+
+function markOn(
+  byDate: Map<string, Map<Id<"users">, "present" | "absent" | "late">>,
+  teacherId: Id<"users">,
+  date: string,
+): AttendanceMark {
+  return byDate.get(date)?.get(teacherId) ?? "unmarked";
+}
+
+function teacherLabel(user: { name?: string; email?: string }) {
+  const name = user.name?.trim();
+  if (name) {
+    return name;
+  }
+  return user.email?.trim() || "Unnamed teacher";
+}
+
 async function teacherClassIds(ctx: QueryCtx, user: Doc<"users">) {
   const ids = new Set<Id<"classes">>();
   if (user.classId) {
@@ -155,6 +210,7 @@ export const overview = query({
   args: {
     from: v.string(),
     to: v.string(),
+    today: v.string(),
   },
   returns: v.object({
     scope: v.union(
@@ -205,9 +261,30 @@ export const overview = query({
       online: v.number(),
       paymentCount: v.number(),
     }),
+    teacherAbsences: v.union(
+      v.null(),
+      v.object({
+        days: v.number(),
+        own: v.boolean(),
+        today: v.union(v.null(), attendanceMark),
+      }),
+    ),
+    incharges: v.union(
+      v.null(),
+      v.array(
+        v.object({
+          name: v.string(),
+          today: attendanceMark,
+          absentDays: v.number(),
+        }),
+      ),
+    ),
   }),
   handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
+    if (!isIsoDate(args.today)) {
+      throw new Error("Date must be YYYY-MM-DD");
+    }
     const dates = eachDate(args.from, args.to);
     const { scope, showFees, students } = await studentsInScope(ctx, user);
     const showExpenses = canViewSchoolAdmin(user);
@@ -446,6 +523,42 @@ export const overview = query({
       }))
       .sort((left, right) => left.label.localeCompare(right.label));
 
+    const datesToRead = dates.includes(args.today)
+      ? dates
+      : [...dates, args.today];
+    const marks = await staffMarksByDate(ctx, datesToRead);
+    const seeAllTeachers = canViewSchoolAdmin(user) || isIncharge(user);
+    const teacherAbsences =
+      user.role === "teacher" && !seeAllTeachers
+        ? {
+            days: absentDaysIn(marks, user._id, dates),
+            own: true,
+            today: markOn(marks, user._id, args.today),
+          }
+        : null;
+    let incharges: {
+      name: string;
+      today: AttendanceMark;
+      absentDays: number;
+    }[] | null = null;
+    if (seeAllTeachers) {
+      const staff = await ctx.db
+        .query("users")
+        .withIndex("by_role", (q) => q.eq("role", "teacher"))
+        .take(200);
+      incharges = staff
+        .filter(
+          (teacher) =>
+            teacher.status === "active" && teacher.staffRole === "incharge",
+        )
+        .map((teacher) => ({
+          name: teacherLabel(teacher),
+          today: markOn(marks, teacher._id, args.today),
+          absentDays: absentDaysIn(marks, teacher._id, dates),
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name));
+    }
+
     return {
       scope,
       showFees,
@@ -457,6 +570,8 @@ export const overview = query({
       points,
       expenses,
       fees,
+      teacherAbsences,
+      incharges,
     };
   },
 });

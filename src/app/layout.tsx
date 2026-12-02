@@ -25,7 +25,6 @@ const hindi = Noto_Sans_Devanagari({
 const urdu = Noto_Nastaliq_Urdu({
   variable: "--font-urdu",
   subsets: ["arabic"],
-  weight: ["400", "600"],
 });
 
 export const metadata: Metadata = {

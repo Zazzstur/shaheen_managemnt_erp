@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -297,6 +297,40 @@ function formatRange(from: string, to: string) {
   return from === to ? start : `${start} – ${end}`;
 }
 
+function absencePeriod(from: string, to: string) {
+  const month = from.slice(0, 7);
+  const bounds = monthBounds(month);
+  if (from === bounds.from && to === bounds.to) {
+    const [year, part] = month.split("-").map(Number);
+    return new Date(year, part - 1, 1).toLocaleDateString(undefined, {
+      month: "long",
+      year: "numeric",
+    });
+  }
+  return formatRange(from, to);
+}
+
+function attendanceLabel(mark: "present" | "absent" | "late" | "unmarked") {
+  if (mark === "present") return "Present";
+  if (mark === "absent") return "Absent";
+  if (mark === "late") return "Late";
+  return "Not marked";
+}
+
+function todayDetail(mark: "present" | "absent" | "late" | "unmarked") {
+  if (mark === "present") return "Marked present for today";
+  if (mark === "absent") return "Marked absent for today";
+  if (mark === "late") return "Marked late for today";
+  return "Attendance has not been saved for today";
+}
+
+function absenceDetail(own: boolean, from: string, to: string) {
+  const period = absencePeriod(from, to);
+  return own
+    ? `Your teacher absences for ${period}`
+    : `Staff and teacher absences for ${period}`;
+}
+
 type FeeSeriesId = "academic" | "discount" | "transport";
 
 function feeAmount(
@@ -313,9 +347,167 @@ function feeAmount(
   return Math.max(point.academic + point.academicDiscount, point.transport);
 }
 
+const COLUMN_GAP = 4;
+
+function isMonthAxisDate(iso: string) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  const day = date.getUTCDate();
+  const lastDay = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  return day === 1 || date.getUTCDay() === 0 || day === lastDay;
+}
+
+function dateAtOffset(from: string, offset: number) {
+  const date = new Date(`${from}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+type AxisMark = { index: number; text: string };
+
+function dailyAxisMarks(
+  from: string,
+  to: string,
+  points: Array<{ label: string }>,
+): AxisMark[] | null {
+  if (points.length === 0 || points.length !== dayCount(from, to)) {
+    return null;
+  }
+  const marks: AxisMark[] = [];
+  for (let index = 0; index < points.length; index++) {
+    if (!isMonthAxisDate(dateAtOffset(from, index))) continue;
+    marks.push({ index, text: points[index].label.split("–")[0] });
+  }
+  return marks.length > 0 ? marks : null;
+}
+
+function columnCenter(index: number, count: number, width: number) {
+  if (count <= 1) return width / 2;
+  const column = (width - COLUMN_GAP * (count - 1)) / count;
+  return index * (column + COLUMN_GAP) + column / 2;
+}
+
+function placeAxisLabels(
+  centers: number[],
+  widths: number[],
+  container: number,
+  gap: number,
+) {
+  const lefts = centers.map((center, index) => center - widths[index] / 2);
+  const count = lefts.length;
+  if (count === 0) return lefts;
+  for (let iteration = 0; iteration < count + 2; iteration++) {
+    for (let index = 1; index < count; index++) {
+      const min = lefts[index - 1] + widths[index - 1] + gap;
+      if (lefts[index] < min) lefts[index] = min;
+    }
+    const maxLast = Math.max(0, container - widths[count - 1]);
+    if (lefts[count - 1] > maxLast) lefts[count - 1] = maxLast;
+    for (let index = count - 2; index >= 0; index--) {
+      const max = lefts[index + 1] - gap - widths[index];
+      if (lefts[index] > max) lefts[index] = max;
+    }
+    if (lefts[0] < 0) lefts[0] = 0;
+  }
+  return lefts;
+}
+
+function MonthAxisLabels({
+  from,
+  to,
+  points,
+  keyPrefix,
+}: {
+  from: string;
+  to: string;
+  points: Array<{ label: string }>;
+  keyPrefix: string;
+}) {
+  const marks = useMemo(
+    () => dailyAxisMarks(from, to, points),
+    [from, to, points],
+  );
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [lefts, setLefts] = useState<number[] | null>(null);
+
+  useLayoutEffect(() => {
+    if (!marks) return;
+    const row = rowRef.current;
+    if (!row) return;
+
+    function place() {
+      const current = rowRef.current;
+      if (!current || !marks) return;
+      const nodes = [
+        ...current.querySelectorAll<HTMLElement>("[data-axis-label]"),
+      ];
+      const width = current.clientWidth;
+      if (width === 0 || nodes.length !== marks.length) return;
+      const widths = nodes.map((node) => node.offsetWidth);
+      const centers = marks.map((mark) =>
+        columnCenter(mark.index, points.length, width),
+      );
+      const next = placeAxisLabels(centers, widths, width, COLUMN_GAP);
+      setLefts((previous) =>
+        previous &&
+        previous.length === next.length &&
+        previous.every((value, index) => Math.abs(value - next[index]) < 0.5)
+          ? previous
+          : next,
+      );
+    }
+
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [marks, points.length]);
+
+  if (!marks) {
+    const labelStep = points.length > 16 ? 5 : points.length > 8 ? 2 : 1;
+    return (
+      <div className="mt-2 flex gap-1">
+        {points.map((point, index) => (
+          <div
+            key={`${keyPrefix}-${point.label}-${index}`}
+            className="min-w-0 flex-1 text-center text-[10px] text-muted-foreground"
+          >
+            {index % labelStep === 0 ? point.label.split("–")[0] : ""}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={rowRef} className="relative mt-2 h-4">
+      {marks.map((mark, index) => (
+        <span
+          key={`${keyPrefix}-${mark.index}`}
+          data-axis-label
+          className="absolute top-0 whitespace-nowrap text-[10px] leading-none text-muted-foreground"
+          style={
+            lefts
+              ? { left: lefts[index] ?? 0 }
+              : {
+                  left: `${((mark.index + 0.5) / points.length) * 100}%`,
+                  transform: "translateX(-50%)",
+                }
+          }
+        >
+          {mark.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function FeeColumns({
   points,
   focus,
+  from,
+  to,
 }: {
   points: Array<{
     label: string;
@@ -324,6 +516,8 @@ function FeeColumns({
     transport: number;
   }>;
   focus: FeeSeriesId | null;
+  from: string;
+  to: string;
 }) {
   const heights = points.map((point) => feeAmount(point, focus));
   const max = Math.max(1, ...heights);
@@ -338,7 +532,6 @@ function FeeColumns({
             : "No fees collected in this range.";
     return <p className="text-sm text-muted-foreground">{empty}</p>;
   }
-  const labelStep = points.length > 16 ? 5 : points.length > 8 ? 2 : 1;
 
   return (
     <div>
@@ -405,16 +598,12 @@ function FeeColumns({
           );
         })}
       </div>
-      <div className="mt-2 flex gap-1">
-        {points.map((point, index) => (
-          <div
-            key={`${point.label}-label-${index}`}
-            className="min-w-0 flex-1 text-center text-[10px] text-muted-foreground"
-          >
-            {index % labelStep === 0 ? point.label.split("–")[0] : ""}
-          </div>
-        ))}
-      </div>
+      <MonthAxisLabels
+        from={from}
+        to={to}
+        points={points}
+        keyPrefix="fee"
+      />
     </div>
   );
 }
@@ -435,6 +624,8 @@ const EXPENSE_BARS: Array<{
 function ExpenseColumns({
   points,
   focus,
+  from,
+  to,
 }: {
   points: Array<{
     label: string;
@@ -444,6 +635,8 @@ function ExpenseColumns({
     other: number;
   }>;
   focus: ExpenseSeriesId | null;
+  from: string;
+  to: string;
 }) {
   const bars = focus
     ? EXPENSE_BARS.filter((item) => item.id === focus)
@@ -464,7 +657,6 @@ function ExpenseColumns({
       </p>
     );
   }
-  const labelStep = points.length > 16 ? 5 : points.length > 8 ? 2 : 1;
 
   return (
     <div>
@@ -499,16 +691,12 @@ function ExpenseColumns({
           );
         })}
       </div>
-      <div className="mt-2 flex gap-1">
-        {points.map((point, index) => (
-          <div
-            key={`${point.label}-expense-${index}`}
-            className="min-w-0 flex-1 text-center text-[10px] text-muted-foreground"
-          >
-            {index % labelStep === 0 ? point.label.split("–")[0] : ""}
-          </div>
-        ))}
-      </div>
+      <MonthAxisLabels
+        from={from}
+        to={to}
+        points={points}
+        keyPrefix="expense"
+      />
     </div>
   );
 }
@@ -620,7 +808,12 @@ function FeeCollectionChart({ data }: { data: Overview }) {
           value={feeSeries}
           onChange={setFeeSeries}
         />
-        <FeeColumns points={data.points} focus={feeSeries} />
+        <FeeColumns
+          points={data.points}
+          focus={feeSeries}
+          from={data.from}
+          to={data.to}
+        />
       </CardContent>
     </Card>
   );
@@ -720,7 +913,12 @@ function ExpenseChart({ data }: { data: Overview }) {
           value={expenseSeries}
           onChange={setExpenseSeries}
         />
-        <ExpenseColumns points={data.points} focus={expenseSeries} />
+        <ExpenseColumns
+          points={data.points}
+          focus={expenseSeries}
+          from={data.from}
+          to={data.to}
+        />
       </CardContent>
     </Card>
   );
@@ -742,7 +940,7 @@ export function DashboardOverview() {
   );
   const data = useQuery(
     api.dashboard.overview,
-    tooLong ? "skip" : { from, to },
+    tooLong ? "skip" : { from, to, today },
   );
 
   return (
@@ -819,13 +1017,45 @@ export function DashboardOverview() {
                 value={money(data.fees.academic)}
                 detail={`Transport ${money(data.fees.transport)}`}
               />
-            ) : (
+            ) : null}
+            {data.teacherAbsences?.own && data.teacherAbsences.today ? (
               <Stat
-                label="Late"
-                value={String(data.attendance.late)}
-                detail="Counted separately from present"
+                label="Today"
+                value={attendanceLabel(data.teacherAbsences.today)}
+                detail={todayDetail(data.teacherAbsences.today)}
               />
-            )}
+            ) : null}
+            {data.teacherAbsences ? (
+              <Stat
+                label={
+                  data.teacherAbsences.own ? "Days absent" : "Teacher absences"
+                }
+                value={String(data.teacherAbsences.days)}
+                detail={absenceDetail(
+                  data.teacherAbsences.own,
+                  data.from,
+                  data.to,
+                )}
+              />
+            ) : null}
+            {data.incharges?.map((incharge, index) => {
+              const named = (data.incharges?.length ?? 0) > 1;
+              const who = named ? `${incharge.name} · ` : "";
+              return (
+                <div key={`${incharge.name}-${index}`} className="contents">
+                  <Stat
+                    label="Today"
+                    value={attendanceLabel(incharge.today)}
+                    detail={`${who}${todayDetail(incharge.today)}`}
+                  />
+                  <Stat
+                    label="Days absent"
+                    value={String(incharge.absentDays)}
+                    detail={`${who}Absences for ${absencePeriod(data.from, data.to)}`}
+                  />
+                </div>
+              );
+            })}
           </div>
 
           {data.showFees ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
@@ -77,6 +78,21 @@ function isReportCategory(value: string | null): value is ReportCategory {
 
 function isPrintCategory(value: string | null): value is PrintCategory {
   return PRINT_CATEGORIES.some((item) => item.id === value);
+}
+
+function useScrollToStudent(studentId: string | null, ready: boolean) {
+  const scrolled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !studentId || scrolled.current === studentId) {
+      return;
+    }
+    const node = document.getElementById(`student-row-${studentId}`);
+    if (!node) {
+      return;
+    }
+    scrolled.current = studentId;
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [ready, studentId]);
 }
 
 function simpleMark(student: SheetStudent, category: ReportCategory) {
@@ -184,6 +200,9 @@ function printCategoryTitle(title: string) {
 
 function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
   const assignments = useQuery(api.timetables.myTeachingAssignments);
+  const searchParams = useSearchParams();
+  const focusStudentId = searchParams.get("student");
+  const focusApplied = useRef(false);
   const [classId, setClassId] = useState<Id<"classes"> | "">("");
   const [subjectId, setSubjectId] = useState<Id<"subjects"> | "">("");
   const [category, setCategory] = useState<ReportCategory | "">("");
@@ -217,6 +236,31 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
       setSubjectId("");
     }
   }, [assignments, classId, subjectId]);
+
+  useEffect(() => {
+    if (focusApplied.current || assignments === undefined) {
+      return;
+    }
+    focusApplied.current = true;
+    const classParam = searchParams.get("class");
+    const categoryParam = searchParams.get("category");
+    if (
+      classParam &&
+      assignments.some((assignment) => assignment.classId === classParam)
+    ) {
+      setClassId(classParam as Id<"classes">);
+    }
+    if (isReportCategory(categoryParam)) {
+      setCategory(categoryParam);
+    }
+  }, [assignments, searchParams]);
+
+  useScrollToStudent(
+    focusStudentId,
+    Boolean(
+      sheet?.students.some((student) => student.studentId === focusStudentId),
+    ),
+  );
 
   useEffect(() => {
     if (!sheet || !category || !classId || !subjectId) {
@@ -435,7 +479,16 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
                 {sheet.students.map((student) => (
                     <div
                       key={student.studentId}
-                      className="grid gap-2 border-b pb-3 sm:grid-cols-[180px_1fr] sm:items-center"
+                      id={
+                        student.studentId === focusStudentId
+                          ? `student-row-${student.studentId}`
+                          : undefined
+                      }
+                      className={`grid gap-2 border-b pb-3 sm:grid-cols-[180px_1fr] sm:items-center ${
+                        student.studentId === focusStudentId
+                          ? "rounded-md bg-amber-100 px-2 ring-2 ring-amber-500"
+                          : ""
+                      }`}
                     >
                       <p className="font-medium">{student.studentName}</p>
                       <Input
@@ -511,7 +564,9 @@ function ReportCardSheet({
   className?: string;
 }) {
   const totals = studentTotals(student.lines);
-  const markColumnCount = 4;
+  const partColumns =
+    student.lines.find((line) => (line.parts?.length ?? 0) > 1)?.parts ?? null;
+  const markColumnCount = partColumns ? partColumns.length + 3 : 4;
 
   return (
     <div
@@ -580,8 +635,22 @@ function ReportCardSheet({
               <TableHeader>
                 <TableRow>
                   <TableHead className="text-left">Subject</TableHead>
-                  <TableHead className={MARK_HEAD}>Marks</TableHead>
-                  <TableHead className={MARK_HEAD}>Max</TableHead>
+                  {partColumns ? (
+                    partColumns.map((part) => (
+                      <TableHead key={part.label} className={MARK_HEAD}>
+                        <span className="block">{part.label}</span>
+                        <span className="block font-semibold">{part.maxMarks}</span>
+                      </TableHead>
+                    ))
+                  ) : (
+                    <TableHead className={MARK_HEAD}>Marks</TableHead>
+                  )}
+                  {partColumns ? null : (
+                    <TableHead className={MARK_HEAD}>Max</TableHead>
+                  )}
+                  {partColumns ? (
+                    <TableHead className={MARK_HEAD}>Total</TableHead>
+                  ) : null}
                   <TableHead className={MARK_HEAD}>Grade</TableHead>
                 </TableRow>
               </TableHeader>
@@ -602,15 +671,33 @@ function ReportCardSheet({
                       <TableCell className="text-left font-black">
                         {line.subjectName}
                       </TableCell>
-                      <TableCell className={MARK_FIGURE}>
-                        <span className="block">{printMark(line.total)}</span>
-                        {line.detail ? (
-                          <span className="mt-0.5 block text-[9px] leading-tight font-semibold">
-                            {line.detail}
-                          </span>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className={MARK_FIGURE}>{line.maxMarks}</TableCell>
+                      {partColumns
+                        ? (line.parts ?? partColumns).map((part, index) => (
+                            <TableCell
+                              key={`${line.subjectId}-${part.label}-${index}`}
+                              className={MARK_FIGURE}
+                            >
+                              {printMark(part.total)}
+                            </TableCell>
+                          ))
+                        : (
+                          <TableCell className={MARK_FIGURE}>
+                            <span className="block">{printMark(line.total)}</span>
+                            {line.detail ? (
+                              <span className="mt-0.5 block text-[9px] leading-tight font-semibold">
+                                {line.detail}
+                              </span>
+                            ) : null}
+                          </TableCell>
+                        )}
+                      {partColumns ? null : (
+                        <TableCell className={MARK_FIGURE}>{line.maxMarks}</TableCell>
+                      )}
+                      {partColumns ? (
+                        <TableCell className={MARK_FIGURE}>
+                          {printMark(line.total)}
+                        </TableCell>
+                      ) : null}
                       <TableCell className={MARK_FIGURE}>
                         {typeof line.total !== "number"
                           ? "—"
@@ -693,6 +780,8 @@ function ReportCardSheet({
 export default function ReportCardsPage() {
   const me = useQuery(api.users.me);
   const classes = useQuery(api.catalog.listClasses);
+  const searchParams = useSearchParams();
+  const focusApplied = useRef(false);
   const [classId, setClassId] = useState<Id<"classes"> | "">("");
   const [category, setCategory] = useState<PrintCategory | "">("");
   const [studentId, setStudentId] = useState<Id<"students"> | "">("");
@@ -704,6 +793,34 @@ export default function ReportCardsPage() {
 
   const selected = report?.students.find((student) => student.studentId === studentId);
   const printRootRef = useRef<HTMLDivElement>(null);
+  const officeView =
+    me !== undefined &&
+    me !== null &&
+    (me.role === "super_admin" || me.staffRole === "observer");
+
+  useEffect(() => {
+    if (!officeView || focusApplied.current || classes === undefined) {
+      return;
+    }
+    focusApplied.current = true;
+    const classParam = searchParams.get("class");
+    const categoryParam = searchParams.get("category");
+    const studentParam = searchParams.get("student");
+    if (classParam && classes.some((classroom) => classroom._id === classParam)) {
+      setClassId(classParam as Id<"classes">);
+    }
+    if (isPrintCategory(categoryParam)) {
+      setCategory(categoryParam);
+    }
+    if (studentParam) {
+      setStudentId(studentParam as Id<"students">);
+    }
+  }, [officeView, classes, searchParams]);
+
+  useScrollToStudent(
+    studentId || null,
+    Boolean(report?.students.some((student) => student.studentId === studentId)),
+  );
 
   useEffect(() => {
     function resetPrintScope() {
@@ -913,6 +1030,7 @@ export default function ReportCardsPage() {
                 report.students.map((student) => (
                   <Button
                     key={student.studentId}
+                    id={`student-row-${student.studentId}`}
                     type="button"
                     variant={studentId === student.studentId ? "default" : "outline"}
                     className="w-full justify-start"

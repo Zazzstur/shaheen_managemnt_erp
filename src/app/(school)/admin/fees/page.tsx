@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
@@ -1260,6 +1261,9 @@ function StatementView({
 export default function FeesPage() {
   const me = useQuery(api.users.me);
   const convex = useConvex();
+  const searchParams = useSearchParams();
+  const focusStudent = searchParams.get("student");
+  const focusClass = searchParams.get("class");
   const [asOf] = useState(todayIso);
   const [term, setTerm] = useState("");
   const [classId, setClassId] = useState("");
@@ -1297,6 +1301,8 @@ export default function FeesPage() {
     : nameMatches;
   const searchKey = `${classId}|${feeStatus}|${trimmed}`;
   const handledSearchKey = useRef<string | null>(null);
+  const appliedFocus = useRef<string | null>(null);
+  const scrolledFor = useRef<string | null>(null);
   const statement = useQuery(
     api.fees.statement,
     isAdmin && studentId ? { studentId, asOf } : "skip",
@@ -1327,13 +1333,59 @@ export default function FeesPage() {
       setOpenHit({ hit: matches[0], index: 0 });
       return;
     }
-    if (
-      studentId &&
-      !matches.some((match) => match.studentId === studentId)
-    ) {
+    const presetIndex = studentId
+      ? matches.findIndex((match) => match.studentId === studentId)
+      : -1;
+    if (presetIndex >= 0) {
+      const preset = matches[presetIndex];
+      setOpenHit((current) =>
+        current?.hit.studentId === preset.studentId &&
+        current.index === presetIndex
+          ? current
+          : { hit: preset, index: presetIndex },
+      );
+      return;
+    }
+    if (studentId) {
       setStudentId(null);
     }
   }, [matches, studentId, filtering, searchKey]);
+
+  useEffect(() => {
+    if (!isAdmin || classes === undefined) {
+      return;
+    }
+    const key = `${focusClass ?? ""}|${focusStudent ?? ""}`;
+    if (key === "|" || appliedFocus.current === key) {
+      return;
+    }
+    appliedFocus.current = key;
+    if (
+      focusClass &&
+      classes.some((classroom) => classroom._id === focusClass)
+    ) {
+      setClassId(focusClass);
+    }
+    if (focusStudent) {
+      setStudentId(focusStudent as Id<"students">);
+    }
+  }, [isAdmin, classes, focusClass, focusStudent]);
+
+  useEffect(() => {
+    if (
+      !focusStudent ||
+      studentId !== focusStudent ||
+      scrolledFor.current === focusStudent
+    ) {
+      return;
+    }
+    const node = document.getElementById(`fee-student-${focusStudent}`);
+    if (!node) {
+      return;
+    }
+    scrolledFor.current = focusStudent;
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [focusStudent, studentId, matches]);
 
   if (me === undefined) {
     return <p className="text-sm text-muted-foreground">Loading fees…</p>;
@@ -1566,12 +1618,22 @@ export default function FeesPage() {
             </p>
           ) : null}
           {rows.map((match, index) => (
-            <div key={match.studentId} className="flex flex-col gap-2">
+            <div
+              key={match.studentId}
+              id={`fee-student-${match.studentId}`}
+              className="flex flex-col gap-2 scroll-mt-4"
+            >
               <button
                 type="button"
                 aria-pressed={match.studentId === studentId}
                 aria-expanded={match.studentId === studentId}
-                className="rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-muted"
+                className={`rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-muted${
+                  focusStudent &&
+                  match.studentId === focusStudent &&
+                  match.studentId === studentId
+                    ? " ring-2 ring-ring"
+                    : ""
+                }`}
                 onClick={() => {
                   setStudentId(match.studentId);
                   setOpenHit({ hit: match, index });

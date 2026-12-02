@@ -15,6 +15,7 @@ import type * as catalog from "../catalog.js";
 import type * as classes from "../classes.js";
 import type * as classwork from "../classwork.js";
 import type * as dashboard from "../dashboard.js";
+import type * as examSchedule from "../examSchedule.js";
 import type * as exams from "../exams.js";
 import type * as expenses from "../expenses.js";
 import type * as fees from "../fees.js";
@@ -59,6 +60,7 @@ declare const fullApi: ApiFromModules<{
   classes: typeof classes;
   classwork: typeof classwork;
   dashboard: typeof dashboard;
+  examSchedule: typeof examSchedule;
   exams: typeof exams;
   expenses: typeof expenses;
   fees: typeof fees;

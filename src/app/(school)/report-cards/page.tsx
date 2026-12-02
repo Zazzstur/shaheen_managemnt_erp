@@ -540,6 +540,16 @@ const MARK_FIGURE = "text-center align-middle font-black";
 type PrintableReport = FunctionReturnType<typeof api.reportCards.printableReport>;
 type ReportStudent = PrintableReport["students"][number];
 
+type ReportLine = ReportStudent["lines"][number];
+
+function lineParts(line: ReportLine) {
+  return "parts" in line ? line.parts : undefined;
+}
+
+function lineDetail(line: ReportLine) {
+  return "detail" in line ? line.detail : undefined;
+}
+
 function studentTotals(lines: ReportStudent["lines"]) {
   const scored = lines.filter(
     (line): line is typeof line & { total: number } =>
@@ -565,7 +575,8 @@ function ReportCardSheet({
 }) {
   const totals = studentTotals(student.lines);
   const partColumns =
-    student.lines.find((line) => (line.parts?.length ?? 0) > 1)?.parts ?? null;
+    student.lines.map(lineParts).find((parts) => (parts?.length ?? 0) > 1) ??
+    null;
   const markColumnCount = partColumns ? partColumns.length + 3 : 4;
 
   return (
@@ -666,13 +677,16 @@ function ReportCardSheet({
                     </TableCell>
                   </TableRow>
                 ) : (
-                  student.lines.map((line) => (
+                  student.lines.map((line) => {
+                    const parts = lineParts(line) ?? partColumns;
+                    const detail = lineDetail(line);
+                    return (
                     <TableRow key={line.subjectId}>
                       <TableCell className="text-left font-black">
                         {line.subjectName}
                       </TableCell>
-                      {partColumns
-                        ? (line.parts ?? partColumns).map((part, index) => (
+                      {partColumns && parts
+                        ? parts.map((part, index) => (
                             <TableCell
                               key={`${line.subjectId}-${part.label}-${index}`}
                               className={MARK_FIGURE}
@@ -683,9 +697,9 @@ function ReportCardSheet({
                         : (
                           <TableCell className={MARK_FIGURE}>
                             <span className="block">{printMark(line.total)}</span>
-                            {line.detail ? (
+                            {detail ? (
                               <span className="mt-0.5 block text-[9px] leading-tight font-semibold">
-                                {line.detail}
+                                {detail}
                               </span>
                             ) : null}
                           </TableCell>
@@ -704,7 +718,8 @@ function ReportCardSheet({
                           : gradeFor((line.total / line.maxMarks) * 100)}
                       </TableCell>
                     </TableRow>
-                  ))
+                    );
+                  })
                 )}
                 <TableRow className="font-semibold">
                   <TableCell colSpan={markColumnCount - 2} className="text-left">

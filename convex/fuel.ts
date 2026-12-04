@@ -15,6 +15,10 @@ function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+function round3(value: number) {
+  return Math.round(value * 1000) / 1000;
+}
+
 function isYearMonth(value: string) {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
@@ -30,13 +34,31 @@ function todayInIndia() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
-function assertMoney(value: number, label: string, max: number) {
+function normalizeDecimal(
+  value: number,
+  label: string,
+  max: number,
+  places: number,
+) {
   if (!Number.isFinite(value) || value <= 0 || value > max) {
     throw new ConvexError(`${label} must be greater than 0`);
   }
-  if (round2(value) !== value) {
-    throw new ConvexError(`${label} can have at most 2 decimal places`);
+  const factor = 10 ** places;
+  const units = Math.round(value * factor);
+  if (Math.abs(value * factor - units) > 1e-6) {
+    throw new ConvexError(
+      `${label} can have at most ${places} decimal places`,
+    );
   }
+  return units / factor;
+}
+
+function normalizeLiters(value: number) {
+  return normalizeDecimal(value, "Fuel amount", MAX_LITERS, 3);
+}
+
+function normalizePrice(value: number) {
+  return normalizeDecimal(value, "Price", MAX_PRICE, 2);
 }
 
 function assertOdometer(value: number) {
@@ -198,7 +220,7 @@ export const overview = query({
         startingOdometer: bus.startingOdometer,
         mileage: mileageSince(bus.startingOdometer, purchases),
         monthExpense: round2(inMonth.reduce((sum, row) => sum + row.price, 0)),
-        monthLiters: round2(inMonth.reduce((sum, row) => sum + row.liters, 0)),
+        monthLiters: round3(inMonth.reduce((sum, row) => sum + row.liters, 0)),
         readings: purchases.map((row) => ({
           fillId: row._id,
           odometer: row.odometer,
@@ -328,8 +350,8 @@ export const recordFuel = mutation({
         "Odometer reading must be higher than the last reading",
       );
     }
-    assertMoney(args.liters, "Fuel amount", MAX_LITERS);
-    assertMoney(args.price, "Price", MAX_PRICE);
+    const liters = normalizeLiters(args.liters);
+    const price = normalizePrice(args.price);
     const purchases = await purchasesForBus(ctx, bus._id);
     if (purchases.some((row) => row.date === args.date && row.odometer === args.odometer)) {
       throw new ConvexError("This fuel entry is already recorded");
@@ -338,8 +360,8 @@ export const recordFuel = mutation({
       busId: bus._id,
       date: args.date,
       odometer: args.odometer,
-      liters: args.liters,
-      price: args.price,
+      liters,
+      price,
       recordedBy: user._id,
     });
     await ctx.db.patch("buses", bus._id, { odometer: args.odometer });
@@ -386,15 +408,15 @@ export const updateFuel = mutation({
       throw new ConvexError("Enter a valid date");
     }
     assertOdometer(args.odometer);
-    assertMoney(args.liters, "Fuel amount", MAX_LITERS);
-    assertMoney(args.price, "Price", MAX_PRICE);
+    const liters = normalizeLiters(args.liters);
+    const price = normalizePrice(args.price);
     if (
       sameFill(fill, {
         busId: args.busId,
         date: args.date,
         odometer: args.odometer,
-        liters: args.liters,
-        price: args.price,
+        liters,
+        price,
       })
     ) {
       return null;
@@ -447,8 +469,8 @@ export const updateFuel = mutation({
       busId: bus._id,
       date: args.date,
       odometer: args.odometer,
-      liters: args.liters,
-      price: args.price,
+      liters,
+      price,
       original,
     });
     await syncBusOdometer(ctx, fill.busId);

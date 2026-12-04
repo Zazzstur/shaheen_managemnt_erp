@@ -31,6 +31,7 @@ import {
   allocatePayment,
   buildFeeAccount,
   dueInRange,
+  feeYearLabel,
   feeYearStartYear,
   monthKeyFromTimestamp,
   roundMoney,
@@ -1062,6 +1063,98 @@ export const schoolSnapshot = query({
     }
 
     return { monthlyCollection, paymentCount, totalDue, studentsWithDue };
+  },
+});
+
+const classwiseDueRowValidator = v.object({
+  classId: v.id("classes"),
+  classLabel: v.string(),
+  classColor: v.optional(v.string()),
+  academicDue: v.number(),
+  transportDue: v.number(),
+  due: v.number(),
+});
+
+export const classwiseDues = query({
+  args: { asOf: v.string() },
+  returns: v.object({
+    year: v.string(),
+    totalDue: v.number(),
+    totalAcademicDue: v.number(),
+    totalTransportDue: v.number(),
+    rows: v.array(classwiseDueRowValidator),
+  }),
+  handler: async (ctx, args) => {
+    await requireSchoolViewer(ctx);
+    if (!isIsoDate(args.asOf)) {
+      throw new Error("Date must be YYYY-MM-DD");
+    }
+    const startYear = feeYearStartYear(args.asOf);
+    const dueFromMonth = `${startYear}-04`;
+    const dueToMonth = args.asOf.slice(0, 7);
+    const students = await enrolledStudents(ctx, undefined);
+    const byClass = new Map<
+      Id<"classes">,
+      {
+        classId: Id<"classes">;
+        classLabel: string;
+        classColor?: string;
+        academicDue: number;
+        transportDue: number;
+        due: number;
+      }
+    >();
+    let totalDue = 0;
+    let totalAcademicDue = 0;
+    let totalTransportDue = 0;
+
+    for (const student of students) {
+      const statement = await loadFeeStatement(ctx, student._id, args.asOf);
+      const academicDue = dueInRange(
+        statement.academic,
+        dueFromMonth,
+        dueToMonth,
+      );
+      const transportDue = dueInRange(
+        statement.transport,
+        dueFromMonth,
+        dueToMonth,
+      );
+      const due = roundMoney(academicDue + transportDue);
+      if (due > 0) {
+        totalDue = roundMoney(totalDue + due);
+      }
+      totalAcademicDue = roundMoney(totalAcademicDue + academicDue);
+      totalTransportDue = roundMoney(totalTransportDue + transportDue);
+      const current = byClass.get(student.classId);
+      if (!current) {
+        byClass.set(student.classId, {
+          classId: student.classId,
+          classLabel: statement.classLabel,
+          ...(statement.classColor ? { classColor: statement.classColor } : {}),
+          academicDue,
+          transportDue,
+          due,
+        });
+        continue;
+      }
+      current.academicDue = roundMoney(current.academicDue + academicDue);
+      current.transportDue = roundMoney(current.transportDue + transportDue);
+      current.due = roundMoney(current.due + due);
+    }
+
+    const rows = [...byClass.values()].sort((left, right) =>
+      left.classLabel.localeCompare(right.classLabel, undefined, {
+        numeric: true,
+      }),
+    );
+    return {
+      year: feeYearLabel(startYear),
+      totalDue,
+      totalAcademicDue,
+      totalTransportDue,
+      rows,
+    };
   },
 });
 

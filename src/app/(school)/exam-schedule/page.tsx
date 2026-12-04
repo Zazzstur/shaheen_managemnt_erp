@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
@@ -58,8 +58,6 @@ function formatAdmitDate(iso: string) {
   });
 }
 
-type ExamTimes = { startTime: string; endTime: string };
-
 function formatClock(value: string) {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
   if (!match) {
@@ -78,7 +76,7 @@ function formatAdmitTime(startTime?: string, endTime?: string) {
   if (start && end) {
     return `${start} – ${end}`;
   }
-  return start || end;
+  return "";
 }
 
 const ADMIT_CARDS_PER_PAGE = 4;
@@ -267,17 +265,34 @@ function AdmitCardSheet({
           No subjects are scheduled for this exam.
         </p>
       ) : (
-        <ol className="admit-card-schedule">
-          {schedule.map((line) => (
-            <li key={line.date}>
-              <span className="admit-card-date">{formatAdmitDate(line.date)}</span>
-              <span className="admit-card-subject">{line.subjectName}</span>
-              <span className="admit-card-time">
-                {formatAdmitTime(line.startTime, line.endTime)}
-              </span>
-            </li>
-          ))}
-        </ol>
+        <table className="admit-card-schedule">
+          <thead>
+            <tr>
+              <th scope="col" className="admit-card-date">
+                Date
+              </th>
+              <th scope="col" className="admit-card-subject">
+                Subject
+              </th>
+              <th scope="col" className="admit-card-time">
+                Time
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {schedule.map((line, index) => (
+              <tr
+                key={`${line.date}-${line.subjectName}-${line.startTime ?? ""}-${index}`}
+              >
+                <td className="admit-card-date">{formatAdmitDate(line.date)}</td>
+                <td className="admit-card-subject">{line.subjectName}</td>
+                <td className="admit-card-time">
+                  {formatAdmitTime(line.startTime, line.endTime)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </article>
   );
@@ -285,25 +300,22 @@ function AdmitCardSheet({
 
 function SelectedDateList({
   dates,
-  scheduleByDate,
+  namesByDate,
 }: {
   dates: string[];
-  scheduleByDate: ReadonlyMap<
-    string,
-    { subjectId: Id<"subjects">; subjectName: string }
-  >;
+  namesByDate: ReadonlyMap<string, string[]>;
 }) {
   return (
     <ul className="space-y-1">
       {dates.map((day) => {
-        const stored = scheduleByDate.get(day);
+        const names = namesByDate.get(day) ?? [];
         return (
           <li key={day} className="text-sm font-medium">
             {formatIsoDate(day)}
-            {stored ? (
+            {names.length > 0 ? (
               <span className="font-normal text-muted-foreground">
                 {" "}
-                — {stored.subjectName}
+                — {names.join(", ")}
               </span>
             ) : null}
           </li>
@@ -311,6 +323,16 @@ function SelectedDateList({
       })}
     </ul>
   );
+}
+
+type SlotDraft = {
+  subjectId: string;
+  startTime: string;
+  endTime: string;
+};
+
+function extraDate(key: string) {
+  return key.startsWith("extra|") ? key.split("|")[1] : "";
 }
 
 export default function ExamSchedulePage() {
@@ -327,7 +349,9 @@ export default function ExamSchedulePage() {
   const [pendingAdds, setPendingAdds] = useState<string[]>([]);
   const [pendingRemoves, setPendingRemoves] = useState<string[]>([]);
   const [timeKey, setTimeKey] = useState("");
-  const [timeDrafts, setTimeDrafts] = useState<Record<string, ExamTimes>>({});
+  const [slotDrafts, setSlotDrafts] = useState<Record<string, SlotDraft>>({});
+  const [extraKeys, setExtraKeys] = useState<string[]>([]);
+  const [hiddenBlanks, setHiddenBlanks] = useState<string[]>([]);
   const [savingDate, setSavingDate] = useState<string | null>(null);
   const [admitNotice, setAdmitNotice] = useState<string | null>(null);
   const saveSlot = useMutation(api.examSchedule.save);
@@ -363,10 +387,15 @@ export default function ExamSchedulePage() {
   }
   if (timeKey !== selectionKey) {
     setTimeKey(selectionKey);
-    setTimeDrafts({});
+    setSlotDrafts({});
+    setExtraKeys([]);
+    setHiddenBlanks([]);
   }
   const pendingAddsNow = filtersChanged ? [] : pendingAdds;
   const pendingRemovesNow = filtersChanged ? [] : pendingRemoves;
+  const extraKeysNow = timeKey !== selectionKey ? [] : extraKeys;
+  const hiddenBlanksNow = timeKey !== selectionKey ? [] : hiddenBlanks;
+  const slotDraftsNow = timeKey !== selectionKey ? {} : slotDrafts;
 
   useEffect(() => {
     setAdmitNotice(null);
@@ -376,19 +405,20 @@ export default function ExamSchedulePage() {
     if (schedule === undefined) {
       return;
     }
-    setTimeDrafts((current) => {
+    setSlotDrafts((current) => {
       let changed = false;
       const next = { ...current };
-      for (const [day, draft] of Object.entries(current)) {
-        const stored = schedule.find((row) => row.date === day);
+      for (const [key, draft] of Object.entries(current)) {
+        const stored = schedule.find((row) => row.id === key);
         if (!stored) {
           continue;
         }
         if (
+          stored.subjectId === draft.subjectId &&
           (stored.startTime ?? "") === draft.startTime &&
           (stored.endTime ?? "") === draft.endTime
         ) {
-          delete next[day];
+          delete next[key];
           changed = true;
         }
       }
@@ -432,30 +462,25 @@ export default function ExamSchedulePage() {
         merged.add(day);
       }
     }
+    for (const key of extraKeysNow) {
+      const day = extraDate(key);
+      if (day && !removed.has(day)) {
+        merged.add(day);
+      }
+    }
     return [...merged].sort();
-  }, [selectionKey, schedule, pendingAddsNow, pendingRemovesNow]);
+  }, [selectionKey, schedule, pendingAddsNow, pendingRemovesNow, extraKeysNow]);
   const selectedDates = useMemo(() => new Set(dates), [dates]);
   const scheduledDates = useMemo(
     () => new Set((schedule ?? []).map((row) => row.date)),
     [schedule],
   );
-  const scheduleByDate = useMemo(() => {
-    const rows = new Map<
-      string,
-      {
-        subjectId: Id<"subjects">;
-        subjectName: string;
-        startTime?: string;
-        endTime?: string;
-      }
-    >();
+  const namesByDate = useMemo(() => {
+    const rows = new Map<string, string[]>();
     for (const row of schedule ?? []) {
-      rows.set(row.date, {
-        subjectId: row.subjectId,
-        subjectName: row.subjectName,
-        startTime: row.startTime,
-        endTime: row.endTime,
-      });
+      const names = rows.get(row.date) ?? [];
+      names.push(row.subjectName);
+      rows.set(row.date, names);
     }
     return rows;
   }, [schedule]);
@@ -464,30 +489,29 @@ export default function ExamSchedulePage() {
     for (const slot of timetable ?? []) {
       names.set(slot.subjectId, slot.subjectName);
     }
-    for (const day of dates) {
-      const stored = scheduleByDate.get(day);
-      if (stored && !names.has(stored.subjectId)) {
-        names.set(stored.subjectId, stored.subjectName);
+    for (const row of schedule ?? []) {
+      if (!names.has(row.subjectId)) {
+        names.set(row.subjectId, row.subjectName);
       }
     }
     return [...names.entries()]
       .map(([id, name]) => ({ id: id as Id<"subjects">, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [timetable, dates, scheduleByDate]);
+  }, [timetable, schedule]);
 
   const latestRef = useRef({
     classId,
     category,
     canSave,
-    scheduleByDate,
-    timeDrafts,
+    schedule,
+    slotDrafts: slotDraftsNow,
   });
   latestRef.current = {
     classId,
     category,
     canSave,
-    scheduleByDate,
-    timeDrafts,
+    schedule,
+    slotDrafts: slotDraftsNow,
   };
   const saveQueue = useRef(new Map<string, Promise<void>>());
 
@@ -519,7 +543,9 @@ export default function ExamSchedulePage() {
       return;
     }
     setPendingAdds((current) => current.filter((item) => item !== day));
-    const persisted = scheduleByDate.has(day);
+    setExtraKeys((current) => current.filter((key) => extraDate(key) !== day));
+    setHiddenBlanks((current) => current.filter((item) => item !== day));
+    const persisted = (schedule ?? []).some((row) => row.date === day);
     if (!persisted) {
       return;
     }
@@ -543,52 +569,137 @@ export default function ExamSchedulePage() {
     );
   }
 
-  function timesFor(day: string): ExamTimes {
-    const stored = scheduleByDate.get(day);
-    const draft = timeDrafts[day];
+  function blankDraft(
+    stored?: {
+      subjectId: Id<"subjects">;
+      startTime?: string;
+      endTime?: string;
+    },
+  ): SlotDraft {
     return {
-      startTime: draft?.startTime ?? stored?.startTime ?? "",
-      endTime: draft?.endTime ?? stored?.endTime ?? "",
+      subjectId: stored?.subjectId ?? "",
+      startTime: stored?.startTime ?? "",
+      endTime: stored?.endTime ?? "",
     };
   }
 
-  function onTimeDraft(day: string, field: keyof ExamTimes, value: string) {
-    setTimeDrafts((current) => {
-      const stored = scheduleByDate.get(day);
-      const previous = current[day] ?? {
-        startTime: stored?.startTime ?? "",
-        endTime: stored?.endTime ?? "",
-      };
-      return { ...current, [day]: { ...previous, [field]: value } };
+  function editorsFor(day: string) {
+    const saved = (schedule ?? []).filter((row) => row.date === day);
+    const extras = extraKeysNow.filter((key) => extraDate(key) === day);
+    const showBlank =
+      saved.length === 0 &&
+      !(hiddenBlanksNow.includes(day) && extras.length > 0);
+    const rows = [
+      ...(showBlank
+        ? [
+            (() => {
+              const key = `new|${day}`;
+              const draft = slotDraftsNow[key] ?? blankDraft();
+              return {
+                key,
+                slotId: undefined as Id<"examSchedule"> | undefined,
+                subjectId: draft.subjectId as Id<"subjects"> | "",
+                subjectName: undefined as string | undefined,
+                startTime: draft.startTime,
+                endTime: draft.endTime,
+              };
+            })(),
+          ]
+        : []),
+      ...saved.map((row) => {
+        const draft = slotDraftsNow[row.id] ?? blankDraft(row);
+        return {
+          key: row.id,
+          slotId: row.id,
+          subjectId: (draft.subjectId || row.subjectId) as Id<"subjects"> | "",
+          subjectName: row.subjectName,
+          startTime: draft.startTime,
+          endTime: draft.endTime,
+        };
+      }),
+      ...extras.map((key) => {
+        const draft = slotDraftsNow[key] ?? blankDraft();
+        return {
+          key,
+          slotId: undefined,
+          subjectId: draft.subjectId as Id<"subjects"> | "",
+          subjectName: undefined,
+          startTime: draft.startTime,
+          endTime: draft.endTime,
+        };
+      }),
+    ];
+    if (rows.length > 0) {
+      return rows;
+    }
+    const key = `new|${day}`;
+    const draft = slotDraftsNow[key] ?? blankDraft();
+    return [
+      {
+        key,
+        slotId: undefined,
+        subjectId: draft.subjectId as Id<"subjects"> | "",
+        subjectName: undefined,
+        startTime: draft.startTime,
+        endTime: draft.endTime,
+      },
+    ];
+  }
+
+  function onTimeDraft(
+    key: string,
+    stored: { subjectId: Id<"subjects">; startTime?: string; endTime?: string } | undefined,
+    field: keyof SlotDraft,
+    value: string,
+  ) {
+    setSlotDrafts((current) => {
+      const previous = current[key] ?? blankDraft(stored);
+      return { ...current, [key]: { ...previous, [field]: value } };
     });
   }
 
-  async function onSubjectChange(day: string, subjectId: Id<"subjects">) {
+  function addExam(day: string) {
+    setHiddenBlanks((current) => current.filter((item) => item !== day));
+    setExtraKeys((current) => [
+      ...current,
+      `extra|${day}|${crypto.randomUUID()}`,
+    ]);
+  }
+
+  async function onRemoveExam(
+    day: string,
+    exam: { key: string; slotId?: Id<"examSchedule"> },
+  ) {
+    if (!exam.slotId) {
+      if (exam.key.startsWith("new|")) {
+        setHiddenBlanks((current) =>
+          current.includes(day) ? current : [...current, day],
+        );
+      }
+      setExtraKeys((current) => current.filter((key) => key !== exam.key));
+      setSlotDrafts((current) => {
+        if (!(exam.key in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[exam.key];
+        return next;
+      });
+      return;
+    }
     if (!canSave || !classId || !category || savingDate) {
       return;
     }
-    const times = timesFor(day);
-    const stored = scheduleByDate.get(day);
-    if (
-      stored?.subjectId === subjectId &&
-      (stored.startTime ?? "") === times.startTime &&
-      (stored.endTime ?? "") === times.endTime
-    ) {
-      return;
-    }
-    if (times.startTime && times.endTime && times.startTime >= times.endTime) {
-      toast.error("Exam end time must be after the start time");
-      return;
-    }
-    setSavingDate(day);
+    setSavingDate(exam.key);
     try {
-      await saveSlot({
-        classId,
-        category,
-        date: day,
-        subjectId,
-        startTime: times.startTime,
-        endTime: times.endTime,
+      await removeSlot({ classId, category, date: day, slotId: exam.slotId });
+      setSlotDrafts((current) => {
+        if (!(exam.key in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[exam.key];
+        return next;
       });
     } catch (error) {
       toast.error(mutationResult(error).message);
@@ -597,18 +708,75 @@ export default function ExamSchedulePage() {
     }
   }
 
-  function queueTimeSave(day: string) {
-    const previous = saveQueue.current.get(day) ?? Promise.resolve();
+  async function onSubjectChange(
+    day: string,
+    exam: { key: string; slotId?: Id<"examSchedule">; startTime: string; endTime: string },
+    subjectId: Id<"subjects">,
+  ) {
+    if (!canSave || !classId || !category || savingDate) {
+      return;
+    }
+    const draft = slotDraftsNow[exam.key];
+    const startTime = draft?.startTime ?? exam.startTime;
+    const endTime = draft?.endTime ?? exam.endTime;
+    const stored = exam.slotId
+      ? (schedule ?? []).find((row) => row.id === exam.slotId)
+      : undefined;
+    if (
+      stored?.subjectId === subjectId &&
+      (stored.startTime ?? "") === startTime &&
+      (stored.endTime ?? "") === endTime
+    ) {
+      return;
+    }
+    if (startTime && endTime && startTime >= endTime) {
+      toast.error("Exam end time must be after the start time");
+      return;
+    }
+    setSavingDate(exam.key);
+    try {
+      await saveSlot({
+        classId,
+        category,
+        date: day,
+        subjectId,
+        ...(exam.slotId ? { slotId: exam.slotId } : {}),
+        startTime,
+        endTime,
+      });
+      if (!exam.slotId) {
+        setExtraKeys((current) => current.filter((key) => key !== exam.key));
+        setSlotDrafts((current) => {
+          if (!(exam.key in current)) {
+            return current;
+          }
+          const next = { ...current };
+          delete next[exam.key];
+          return next;
+        });
+      }
+    } catch (error) {
+      toast.error(mutationResult(error).message);
+    } finally {
+      setSavingDate(null);
+    }
+  }
+
+  function queueTimeSave(
+    day: string,
+    exam: { key: string; slotId?: Id<"examSchedule"> },
+  ) {
+    const previous = saveQueue.current.get(exam.key) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(async () => {
       const snap = latestRef.current;
-      if (!snap.canSave || !snap.classId || !snap.category) {
+      if (!snap.canSave || !snap.classId || !snap.category || !exam.slotId) {
         return;
       }
-      const stored = snap.scheduleByDate.get(day);
+      const stored = (snap.schedule ?? []).find((row) => row.id === exam.slotId);
       if (!stored) {
         return;
       }
-      const draft = snap.timeDrafts[day];
+      const draft = snap.slotDrafts[exam.key];
       const startTime = draft?.startTime ?? stored.startTime ?? "";
       const endTime = draft?.endTime ?? stored.endTime ?? "";
       if (
@@ -627,6 +795,7 @@ export default function ExamSchedulePage() {
           category: snap.category,
           date: day,
           subjectId: stored.subjectId,
+          slotId: exam.slotId,
           startTime,
           endTime,
         });
@@ -634,7 +803,7 @@ export default function ExamSchedulePage() {
         toast.error(mutationResult(error).message);
       }
     });
-    saveQueue.current.set(day, next);
+    saveQueue.current.set(exam.key, next);
   }
 
   function onPrintAdmitCards() {
@@ -770,31 +939,41 @@ export default function ExamSchedulePage() {
             line-height: 1.2;
           }
           .admit-card-schedule {
-            margin: 0.8mm 0 0;
-            padding: 0;
-            list-style: none;
+            width: 100%;
+            margin: 0.6mm 0 0;
+            border-collapse: collapse;
+            table-layout: fixed;
           }
-          .admit-card-schedule li {
-            display: grid;
-            grid-template-columns: 20mm minmax(0, 1fr) auto;
-            column-gap: 1.5mm;
-            align-items: baseline;
-            padding: 0.35mm 0;
-            font-size: 8pt;
-            line-height: 1.2;
+          .admit-card-schedule th,
+          .admit-card-schedule td {
+            padding: 0.2mm 1mm 0.2mm 0;
+            font-size: 7.5pt;
+            font-weight: 400;
+            line-height: 1.15;
+            text-align: left;
+            vertical-align: baseline;
+          }
+          .admit-card-schedule th {
+            font-weight: 700;
+            font-size: 7pt;
+            padding-bottom: 0.45mm;
+          }
+          .admit-card-schedule tr {
             break-inside: avoid;
             page-break-inside: avoid;
           }
           .admit-card-date {
+            width: 22mm;
             white-space: nowrap;
           }
           .admit-card-subject {
             overflow-wrap: anywhere;
           }
           .admit-card-time {
+            width: 32mm;
+            padding-right: 0;
             white-space: nowrap;
             text-align: right;
-            font-size: 7.5pt;
           }
         }
       `}</style>
@@ -802,7 +981,7 @@ export default function ExamSchedulePage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Exam schedule</h1>
         <p className="text-sm text-muted-foreground">
-          Choose a term exam and class, then put one subject on each date.
+          Choose a term exam and class, then add each exam. A day can have more than one.
         </p>
       </div>
 
@@ -910,19 +1089,19 @@ export default function ExamSchedulePage() {
           <p className="text-sm text-muted-foreground">No dates selected.</p>
         ) : !classId || !category ? (
           <>
-            <SelectedDateList dates={dates} scheduleByDate={scheduleByDate} />
+            <SelectedDateList dates={dates} namesByDate={namesByDate} />
             <p className="text-sm text-muted-foreground">
               Select a category and class to choose a subject.
             </p>
           </>
         ) : timetable === undefined || schedule === undefined ? (
           <>
-            <SelectedDateList dates={dates} scheduleByDate={scheduleByDate} />
+            <SelectedDateList dates={dates} namesByDate={namesByDate} />
             <p className="text-sm text-muted-foreground">Loading subjects…</p>
           </>
         ) : subjectOptions.length === 0 ? (
           <>
-            <SelectedDateList dates={dates} scheduleByDate={scheduleByDate} />
+            <SelectedDateList dates={dates} namesByDate={namesByDate} />
             <p className="text-sm text-muted-foreground">
               No subjects are on this class timetable.
             </p>
@@ -930,88 +1109,142 @@ export default function ExamSchedulePage() {
         ) : (
           <ul className="space-y-4">
             {dates.map((day) => {
-              const stored = scheduleByDate.get(day);
-              const subjectName =
-                subjectOptions.find((item) => item.id === stored?.subjectId)
-                  ?.name ?? stored?.subjectName;
+              const editors = editorsFor(day);
               return (
-                <li key={day} className="space-y-2">
-                  <p className="text-sm font-medium">{formatIsoDate(day)}</p>
-                  {canSave ? (
-                    <Select
-                      value={stored?.subjectId || null}
-                      items={Object.fromEntries(
-                        subjectOptions.map((item) => [item.id, item.name]),
-                      )}
-                      disabled={saving}
-                      onValueChange={(value) => {
-                        if (value) {
-                          void onSubjectChange(day, value as Id<"subjects">);
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        className="w-full"
-                        aria-label={`Subject for ${formatIsoDate(day)}`}
+                <li key={day} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium">{formatIsoDate(day)}</p>
+                    {canSave ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label={`Add another exam on ${formatIsoDate(day)}`}
+                        disabled={saving}
+                        onClick={() => addExam(day)}
                       >
-                        <span className="truncate">
-                          {savingDate === day
-                            ? "Saving…"
-                            : (subjectName ?? "Select subject")}
-                        </span>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {subjectOptions.map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            {item.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {subjectName ??
-                        "Observers cannot change the schedule."}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor={`exam-start-${day}`}>Start</Label>
-                      <Input
-                        id={`exam-start-${day}`}
-                        type="time"
-                        step={60}
-                        value={timesFor(day).startTime}
-                        disabled={!canSave || saving}
-                        aria-label={`Start time for ${formatIsoDate(day)}`}
-                        onChange={(event) =>
-                          onTimeDraft(day, "startTime", event.target.value)
-                        }
-                        onBlur={() => queueTimeSave(day)}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor={`exam-end-${day}`}>End</Label>
-                      <Input
-                        id={`exam-end-${day}`}
-                        type="time"
-                        step={60}
-                        value={timesFor(day).endTime}
-                        disabled={!canSave || saving}
-                        aria-label={`End time for ${formatIsoDate(day)}`}
-                        onChange={(event) =>
-                          onTimeDraft(day, "endTime", event.target.value)
-                        }
-                        onBlur={() => queueTimeSave(day)}
-                      />
-                    </div>
+                        <Plus />
+                      </Button>
+                    ) : null}
                   </div>
-                  {!stored &&
-                  (timesFor(day).startTime || timesFor(day).endTime) ? (
-                    <p className="text-xs text-muted-foreground">
-                      Choose a subject to save these times.
-                    </p>
-                  ) : null}
+                  <ul className="space-y-3">
+                    {editors.map((exam, index) => {
+                      const subjectName =
+                        subjectOptions.find((item) => item.id === exam.subjectId)
+                          ?.name ?? exam.subjectName;
+                      const stored = exam.slotId
+                        ? (schedule ?? []).find((row) => row.id === exam.slotId)
+                        : undefined;
+                      return (
+                        <li key={exam.key} className="space-y-2">
+                          <div className="flex items-start gap-2">
+                            <div className="min-w-0 flex-1">
+                              {canSave ? (
+                                <Select
+                                  value={exam.subjectId || null}
+                                  items={Object.fromEntries(
+                                    subjectOptions.map((item) => [item.id, item.name]),
+                                  )}
+                                  disabled={saving}
+                                  onValueChange={(value) => {
+                                    if (value) {
+                                      void onSubjectChange(
+                                        day,
+                                        exam,
+                                        value as Id<"subjects">,
+                                      );
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger
+                                    className="w-full"
+                                    aria-label={`Subject ${index + 1} for ${formatIsoDate(day)}`}
+                                  >
+                                    <span className="truncate">
+                                      {savingDate === exam.key
+                                        ? "Saving…"
+                                        : (subjectName ?? "Select subject")}
+                                    </span>
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {subjectOptions.map((item) => (
+                                      <SelectItem key={item.id} value={item.id}>
+                                        {item.name}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              ) : (
+                                <p className="text-sm text-muted-foreground">
+                                  {subjectName ??
+                                    "Observers cannot change the schedule."}
+                                </p>
+                              )}
+                            </div>
+                            {canSave && editors.length > 1 ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Remove exam ${index + 1} on ${formatIsoDate(day)}`}
+                                disabled={saving}
+                                onClick={() => void onRemoveExam(day, exam)}
+                              >
+                                <X />
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <Label htmlFor={`exam-start-${exam.key}`}>Start</Label>
+                              <Input
+                                id={`exam-start-${exam.key}`}
+                                type="time"
+                                step={60}
+                                value={exam.startTime}
+                                disabled={!canSave || saving}
+                                aria-label={`Start time ${index + 1} for ${formatIsoDate(day)}`}
+                                onChange={(event) =>
+                                  onTimeDraft(
+                                    exam.key,
+                                    stored,
+                                    "startTime",
+                                    event.target.value,
+                                  )
+                                }
+                                onBlur={() => queueTimeSave(day, exam)}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label htmlFor={`exam-end-${exam.key}`}>End</Label>
+                              <Input
+                                id={`exam-end-${exam.key}`}
+                                type="time"
+                                step={60}
+                                value={exam.endTime}
+                                disabled={!canSave || saving}
+                                aria-label={`End time ${index + 1} for ${formatIsoDate(day)}`}
+                                onChange={(event) =>
+                                  onTimeDraft(
+                                    exam.key,
+                                    stored,
+                                    "endTime",
+                                    event.target.value,
+                                  )
+                                }
+                                onBlur={() => queueTimeSave(day, exam)}
+                              />
+                            </div>
+                          </div>
+                          {!exam.slotId && (exam.startTime || exam.endTime) ? (
+                            <p className="text-xs text-muted-foreground">
+                              Choose a subject to save these times.
+                            </p>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </li>
               );
             })}

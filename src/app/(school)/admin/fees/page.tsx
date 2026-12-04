@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
@@ -1524,15 +1525,20 @@ export default function FeesPage() {
               : "Fees are view only. Search a student to see academic and transport fees."}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={downloading}
-          onClick={() => void downloadFees()}
-        >
-          <Download />
-          {downloading ? "Downloading…" : "Download CSV"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" render={<Link href="/admin/fees/classwise" />}>
+            Classwise dues
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={downloading}
+            onClick={() => void downloadFees()}
+          >
+            <Download />
+            {downloading ? "Downloading…" : "Download CSV"}
+          </Button>
+        </div>
       </div>
 
       <FeeOverview asOf={asOf} />

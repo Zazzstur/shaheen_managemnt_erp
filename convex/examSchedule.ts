@@ -16,6 +16,7 @@ const categoryValidator = v.union(
 );
 
 const scheduleRowValidator = v.object({
+  id: v.id("examSchedule"),
   date: v.string(),
   subjectId: v.id("subjects"),
   subjectName: v.string(),
@@ -39,6 +40,23 @@ function cleanExamTime(value: string) {
     throw new ConvexError("Exam time must be HH:MM");
   }
   return trimmed;
+}
+
+function compareSchedule(
+  left: { date: string; startTime?: string; subjectName: string },
+  right: { date: string; startTime?: string; subjectName: string },
+) {
+  const byDate = left.date.localeCompare(right.date);
+  if (byDate !== 0) {
+    return byDate;
+  }
+  const byTime = (left.startTime ?? "99:99").localeCompare(
+    right.startTime ?? "99:99",
+  );
+  if (byTime !== 0) {
+    return byTime;
+  }
+  return left.subjectName.localeCompare(right.subjectName);
 }
 
 function isRealIsoDate(value: string) {
@@ -101,11 +119,12 @@ export const list = query({
       .withIndex("by_class_and_category", (q) =>
         q.eq("classId", args.classId).eq("category", args.category),
       )
-      .take(120);
+      .take(400);
     const result = [];
     for (const row of rows) {
       const subject = await ctx.db.get("subjects", row.subjectId);
       result.push({
+        id: row._id,
         date: row.date,
         subjectId: row.subjectId,
         subjectName: subject?.name ?? "Unknown subject",
@@ -113,7 +132,7 @@ export const list = query({
         ...(row.endTime ? { endTime: row.endTime } : {}),
       });
     }
-    result.sort((a, b) => a.date.localeCompare(b.date));
+    result.sort((a, b) => compareSchedule(a, b));
     return result;
   },
 });
@@ -124,6 +143,7 @@ export const save = mutation({
     category: categoryValidator,
     date: v.string(),
     subjectId: v.id("subjects"),
+    slotId: v.optional(v.id("examSchedule")),
     startTime: v.optional(v.string()),
     endTime: v.optional(v.string()),
   },
@@ -140,15 +160,16 @@ export const save = mutation({
       args.endTime === undefined ? undefined : cleanExamTime(args.endTime);
     await requireClass(ctx, args.classId);
     await assertSubjectOnClass(ctx, args.classId, args.subjectId);
-    const existing = await ctx.db
-      .query("examSchedule")
-      .withIndex("by_class_category_and_date", (q) =>
-        q
-          .eq("classId", args.classId)
-          .eq("category", args.category)
-          .eq("date", args.date),
-      )
-      .unique();
+    const existing = args.slotId ? await ctx.db.get("examSchedule", args.slotId) : null;
+    if (
+      args.slotId &&
+      (!existing ||
+        existing.classId !== args.classId ||
+        existing.category !== args.category ||
+        existing.date !== args.date)
+    ) {
+      throw new ConvexError("Exam not found");
+    }
     const nextStart = startTime === undefined ? (existing?.startTime ?? "") : startTime;
     const nextEnd = endTime === undefined ? (existing?.endTime ?? "") : endTime;
     if (nextStart && nextEnd && nextStart >= nextEnd) {
@@ -182,6 +203,7 @@ export const remove = mutation({
     classId: v.id("classes"),
     category: categoryValidator,
     date: v.string(),
+    slotId: v.optional(v.id("examSchedule")),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -191,7 +213,19 @@ export const remove = mutation({
       throw new ConvexError("Exam date must be a real date (YYYY-MM-DD)");
     }
     await requireClass(ctx, args.classId);
-    const existing = await ctx.db
+    if (args.slotId) {
+      const existing = await ctx.db.get("examSchedule", args.slotId);
+      if (
+        existing &&
+        existing.classId === args.classId &&
+        existing.category === args.category &&
+        existing.date === args.date
+      ) {
+        await ctx.db.delete("examSchedule", existing._id);
+      }
+      return null;
+    }
+    const rows = await ctx.db
       .query("examSchedule")
       .withIndex("by_class_category_and_date", (q) =>
         q
@@ -199,9 +233,9 @@ export const remove = mutation({
           .eq("category", args.category)
           .eq("date", args.date),
       )
-      .unique();
-    if (existing) {
-      await ctx.db.delete("examSchedule", existing._id);
+      .take(40);
+    for (const row of rows) {
+      await ctx.db.delete("examSchedule", row._id);
     }
     return null;
   },
@@ -242,7 +276,7 @@ export const admitCards = query({
       .withIndex("by_class_and_category", (q) =>
         q.eq("classId", args.classId).eq("category", args.category),
       )
-      .take(120);
+      .take(400);
     const schedule = [];
     for (const row of rows) {
       const subject = await ctx.db.get("subjects", row.subjectId);
@@ -257,7 +291,7 @@ export const admitCards = query({
         ...(row.endTime ? { endTime: row.endTime } : {}),
       });
     }
-    schedule.sort((a, b) => a.date.localeCompare(b.date));
+    schedule.sort((a, b) => compareSchedule(a, b));
 
     const enrolled = await ctx.db
       .query("students")

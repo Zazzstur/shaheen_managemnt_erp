@@ -65,9 +65,57 @@ function formatDay(iso: string) {
   });
 }
 
+const MAX_LITERS = 2_000;
+const MAX_PRICE = 500_000;
+
 function parseNumber(value: string) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+function decimalDraft(value: string, places: number) {
+  const negative = value.trim().startsWith("-");
+  const cleaned = value.replace(/[^\d.]/g, "");
+  const dot = cleaned.indexOf(".");
+  const draft =
+    dot === -1
+      ? cleaned
+      : `${cleaned.slice(0, dot)}.${cleaned
+          .slice(dot + 1)
+          .replace(/\./g, "")
+          .slice(0, places)}`;
+  return negative ? `-${draft}` : draft;
+}
+
+function parseBoundedDecimal(value: string, places: number, max: number) {
+  const trimmed = value.trim();
+  if (!new RegExp(`^\\d+(\\.\\d{1,${places}})?$`).test(trimmed)) {
+    return null;
+  }
+  const amount = Number(trimmed);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > max) {
+    return null;
+  }
+  const factor = 10 ** places;
+  return Math.round(amount * factor) / factor;
+}
+
+function parseLiters(value: string) {
+  return parseBoundedDecimal(value, 3, MAX_LITERS);
+}
+
+function parsePrice(value: string) {
+  return parseBoundedDecimal(value, 2, MAX_PRICE);
+}
+
+function invalidFuelMessage(litersRaw: string, litersValue: number | null, priceRaw: string, priceValue: number | null) {
+  if (litersValue === null && litersRaw.trim()) {
+    return "Enter litres greater than 0, up to 2,000, with at most 3 decimal places";
+  }
+  if (priceValue === null && priceRaw.trim()) {
+    return "Enter a price greater than 0, up to 5,00,000, with at most 2 decimal places";
+  }
+  return "Enter the odometer, litres, and price";
 }
 
 function formatMileage(value: number | null) {
@@ -195,14 +243,14 @@ export default function FuelPage() {
 
   async function onRecordFuel() {
     const reading = parseNumber(odometer);
-    const fuel = parseNumber(liters);
-    const amount = parseNumber(price);
+    const fuel = parseLiters(liters);
+    const amount = parsePrice(price);
     if (!busId) {
       toast.error("Select a bus");
       return;
     }
-    if (!date || !Number.isFinite(reading) || !Number.isFinite(fuel) || !Number.isFinite(amount)) {
-      toast.error("Enter the odometer, litres, and price");
+    if (!date || !Number.isFinite(reading) || fuel === null || amount === null) {
+      toast.error(invalidFuelMessage(liters, fuel, price, amount));
       return;
     }
     setSavingFuel(true);
@@ -230,8 +278,8 @@ export default function FuelPage() {
       return;
     }
     const reading = parseNumber(editing.odometer);
-    const fuel = parseNumber(editing.liters);
-    const amount = parseNumber(editing.price);
+    const fuel = parseLiters(editing.liters);
+    const amount = parsePrice(editing.price);
     if (!editing.busId) {
       toast.error("Select a bus");
       return;
@@ -239,10 +287,12 @@ export default function FuelPage() {
     if (
       !editing.date ||
       !Number.isFinite(reading) ||
-      !Number.isFinite(fuel) ||
-      !Number.isFinite(amount)
+      fuel === null ||
+      amount === null
     ) {
-      toast.error("Enter the odometer, litres, and price");
+      toast.error(
+        invalidFuelMessage(editing.liters, fuel, editing.price, amount),
+      );
       return;
     }
     setSavingEdit(true);
@@ -450,7 +500,9 @@ export default function FuelPage() {
                   id="fuel-liters"
                   inputMode="decimal"
                   value={liters}
-                  onChange={(event) => setLiters(event.target.value)}
+                  onChange={(event) =>
+                    setLiters(decimalDraft(event.target.value, 3))
+                  }
                 />
               </div>
               <div className="space-y-2">
@@ -459,7 +511,9 @@ export default function FuelPage() {
                   id="fuel-price"
                   inputMode="decimal"
                   value={price}
-                  onChange={(event) => setPrice(event.target.value)}
+                  onChange={(event) =>
+                    setPrice(decimalDraft(event.target.value, 2))
+                  }
                 />
               </div>
             </div>
@@ -684,7 +738,7 @@ export default function FuelPage() {
                     inputMode="decimal"
                     value={editing.liters}
                     onChange={(event) => {
-                      const next = event.target.value;
+                      const next = decimalDraft(event.target.value, 3);
                       setEditing((current) =>
                         current ? { ...current, liters: next } : current,
                       );
@@ -698,7 +752,7 @@ export default function FuelPage() {
                     inputMode="decimal"
                     value={editing.price}
                     onChange={(event) => {
-                      const next = event.target.value;
+                      const next = decimalDraft(event.target.value, 2);
                       setEditing((current) =>
                         current ? { ...current, price: next } : current,
                       );

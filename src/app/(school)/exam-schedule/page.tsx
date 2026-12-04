@@ -79,6 +79,205 @@ function formatAdmitTime(startTime?: string, endTime?: string) {
   return "";
 }
 
+type ClockParts = {
+  hour: string;
+  minute: string;
+  period: "" | "AM" | "PM";
+};
+
+const CLOCK_HOURS = Array.from({ length: 12 }, (_, index) => String(index + 1));
+const CLOCK_MINUTES = Array.from({ length: 60 }, (_, index) =>
+  String(index).padStart(2, "0"),
+);
+
+function emptyClock(): ClockParts {
+  return { hour: "", minute: "", period: "" };
+}
+
+function parseExamClock(value: string): ClockParts {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  if (!match) {
+    return emptyClock();
+  }
+  const hour24 = Number(match[1]);
+  return {
+    hour: String(hour24 % 12 || 12),
+    minute: match[2],
+    period: hour24 >= 12 ? "PM" : "AM",
+  };
+}
+
+function clockTo24(parts: ClockParts) {
+  if (!parts.hour || !CLOCK_MINUTES.includes(parts.minute) || !parts.period) {
+    return null;
+  }
+  const hour12 = Number(parts.hour);
+  if (!CLOCK_HOURS.includes(parts.hour) || !Number.isInteger(hour12)) {
+    return null;
+  }
+  let hour24 = hour12 % 12;
+  if (parts.period === "PM") {
+    hour24 += 12;
+  }
+  return `${String(hour24).padStart(2, "0")}:${parts.minute}`;
+}
+
+function ExamClockField({
+  idPrefix,
+  label,
+  value,
+  disabled,
+  groupLabel,
+  onChange,
+  onCommit,
+}: {
+  idPrefix: string;
+  label: string;
+  value: string;
+  disabled?: boolean;
+  groupLabel: string;
+  onChange: (value: string) => void;
+  onCommit: () => void;
+}) {
+  const parsed = parseExamClock(value);
+  const [parts, setParts] = useState<ClockParts>(parsed);
+  const [source, setSource] = useState(value);
+  if (source !== value) {
+    setSource(value);
+    setParts(parsed);
+  }
+
+  function publish(next: ClockParts) {
+    const minute =
+      /^\d{1,2}$/.test(next.minute) && Number(next.minute) <= 59
+        ? String(Number(next.minute)).padStart(2, "0")
+        : next.minute;
+    const hour =
+      /^\d{1,2}$/.test(next.hour) &&
+      Number(next.hour) >= 1 &&
+      Number(next.hour) <= 12
+        ? String(Number(next.hour))
+        : next.hour;
+    const normalized =
+      minute === next.minute && hour === next.hour
+        ? next
+        : { ...next, hour, minute };
+    setParts(normalized);
+    const stored = clockTo24(normalized);
+    if (!stored || stored === value) {
+      return;
+    }
+    onChange(stored);
+    onCommit();
+  }
+
+  const periodItems = { AM: "AM", PM: "PM" };
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={`${idPrefix}-hour`}>{label}</Label>
+      <div className="flex items-center gap-1" role="group" aria-label={groupLabel}>
+        <Input
+          id={`${idPrefix}-hour`}
+          inputMode="numeric"
+          maxLength={2}
+          placeholder="HH"
+          disabled={disabled}
+          aria-label={`${groupLabel} hour`}
+          className="w-11 shrink-0 px-1 text-center tabular-nums"
+          value={parts.hour}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/\D/g, "").slice(0, 2);
+            const hour = Number(digits);
+            if (
+              digits !== "" &&
+              (!Number.isInteger(hour) || hour < 1 || hour > 12)
+            ) {
+              return;
+            }
+            const next = { ...parts, hour: digits };
+            if (digits.length === 2) {
+              publish(next);
+              return;
+            }
+            setParts(next);
+          }}
+          onBlur={(event) => {
+            const digits = event.currentTarget.value.replace(/\D/g, "").slice(0, 2);
+            const hour = Number(digits);
+            if (
+              digits === "" ||
+              !Number.isInteger(hour) ||
+              hour < 1 ||
+              hour > 12
+            ) {
+              setParts(parseExamClock(value));
+              return;
+            }
+            publish({ ...parts, hour: String(hour) });
+          }}
+        />
+        <span className="text-sm text-muted-foreground" aria-hidden="true">
+          :
+        </span>
+        <Input
+          inputMode="numeric"
+          maxLength={2}
+          placeholder="MM"
+          disabled={disabled}
+          aria-label={`${groupLabel} minute`}
+          className="w-11 shrink-0 px-1 text-center tabular-nums"
+          value={parts.minute}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/\D/g, "").slice(0, 2);
+            if (digits !== "" && Number(digits) > 59) {
+              return;
+            }
+            const next = { ...parts, minute: digits };
+            if (digits.length === 2) {
+              publish(next);
+              return;
+            }
+            setParts(next);
+          }}
+          onBlur={(event) => {
+            const digits = event.currentTarget.value.replace(/\D/g, "").slice(0, 2);
+            if (digits === "" || Number(digits) > 59) {
+              setParts(parseExamClock(value));
+              return;
+            }
+            publish({ ...parts, minute: digits });
+          }}
+        />
+        <Select
+          value={parts.period || null}
+          items={periodItems}
+          disabled={disabled}
+          onValueChange={(period) => {
+            if (period !== "AM" && period !== "PM") {
+              return;
+            }
+            publish({ ...parts, period });
+          }}
+        >
+          <SelectTrigger
+            className="w-[4.75rem] shrink-0 px-1.5"
+            aria-label={`${groupLabel} AM or PM`}
+          >
+            <span className={parts.period ? undefined : "text-muted-foreground"}>
+              {parts.period || "AM/PM"}
+            </span>
+          </SelectTrigger>
+          <SelectContent className="min-w-20">
+            <SelectItem value="AM">AM</SelectItem>
+            <SelectItem value="PM">PM</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+}
+
 const ADMIT_CARDS_PER_PAGE = 4;
 
 function chunkAdmitCards<T>(items: T[], size: number) {
@@ -652,9 +851,17 @@ export default function ExamSchedulePage() {
     field: keyof SlotDraft,
     value: string,
   ) {
+    const base = latestRef.current.slotDrafts;
+    const previous = base[key] ?? blankDraft(stored);
+    latestRef.current.slotDrafts = {
+      ...base,
+      [key]: { ...previous, [field]: value },
+    };
     setSlotDrafts((current) => {
-      const previous = current[key] ?? blankDraft(stored);
-      return { ...current, [key]: { ...previous, [field]: value } };
+      const previousDraft = current[key] ?? blankDraft(stored);
+      const next = { ...current, [key]: { ...previousDraft, [field]: value } };
+      latestRef.current.slotDrafts = next;
+      return next;
     });
   }
 
@@ -1195,46 +1402,28 @@ export default function ExamSchedulePage() {
                             ) : null}
                           </div>
                           <div className="grid grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <Label htmlFor={`exam-start-${exam.key}`}>Start</Label>
-                              <Input
-                                id={`exam-start-${exam.key}`}
-                                type="time"
-                                step={60}
-                                value={exam.startTime}
-                                disabled={!canSave || saving}
-                                aria-label={`Start time ${index + 1} for ${formatIsoDate(day)}`}
-                                onChange={(event) =>
-                                  onTimeDraft(
-                                    exam.key,
-                                    stored,
-                                    "startTime",
-                                    event.target.value,
-                                  )
-                                }
-                                onBlur={() => queueTimeSave(day, exam)}
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <Label htmlFor={`exam-end-${exam.key}`}>End</Label>
-                              <Input
-                                id={`exam-end-${exam.key}`}
-                                type="time"
-                                step={60}
-                                value={exam.endTime}
-                                disabled={!canSave || saving}
-                                aria-label={`End time ${index + 1} for ${formatIsoDate(day)}`}
-                                onChange={(event) =>
-                                  onTimeDraft(
-                                    exam.key,
-                                    stored,
-                                    "endTime",
-                                    event.target.value,
-                                  )
-                                }
-                                onBlur={() => queueTimeSave(day, exam)}
-                              />
-                            </div>
+                            <ExamClockField
+                              idPrefix={`exam-start-${exam.key}`}
+                              label="Start"
+                              value={exam.startTime}
+                              disabled={!canSave || saving}
+                              groupLabel={`Start time ${index + 1} for ${formatIsoDate(day)}`}
+                              onChange={(value) =>
+                                onTimeDraft(exam.key, stored, "startTime", value)
+                              }
+                              onCommit={() => queueTimeSave(day, exam)}
+                            />
+                            <ExamClockField
+                              idPrefix={`exam-end-${exam.key}`}
+                              label="End"
+                              value={exam.endTime}
+                              disabled={!canSave || saving}
+                              groupLabel={`End time ${index + 1} for ${formatIsoDate(day)}`}
+                              onChange={(value) =>
+                                onTimeDraft(exam.key, stored, "endTime", value)
+                              }
+                              onCommit={() => queueTimeSave(day, exam)}
+                            />
                           </div>
                           {!exam.slotId && (exam.startTime || exam.endTime) ? (
                             <p className="text-xs text-muted-foreground">

@@ -17,6 +17,7 @@ import {
   Fuel,
   GraduationCap,
   NotebookPen,
+  NotebookText,
   PencilLine,
   Receipt,
   School,
@@ -144,6 +145,14 @@ const GROUPS = [
         description: "Enter the day's homework from your timetable.",
         icon: NotebookPen,
         roles: ["teacher"],
+      },
+      {
+        href: "/monthly-planner",
+        title: "Monthly planner",
+        description: "Write what each class will study, week by week.",
+        icon: NotebookText,
+        roles: ["super_admin", "teacher"],
+        staffRoles: ["teacher", "class_teacher", "incharge"],
       },
       {
         href: "/assignment",

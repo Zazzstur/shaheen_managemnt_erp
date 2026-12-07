@@ -34,6 +34,7 @@ import type * as lib_salaryHistory from "../lib/salaryHistory.js";
 import type * as lib_studentName from "../lib/studentName.js";
 import type * as lib_timetableAssistants from "../lib/timetableAssistants.js";
 import type * as lib_validators from "../lib/validators.js";
+import type * as monthlyPlanner from "../monthlyPlanner.js";
 import type * as monthlyTests from "../monthlyTests.js";
 import type * as pageStars from "../pageStars.js";
 import type * as reportCards from "../reportCards.js";
@@ -79,6 +80,7 @@ declare const fullApi: ApiFromModules<{
   "lib/studentName": typeof lib_studentName;
   "lib/timetableAssistants": typeof lib_timetableAssistants;
   "lib/validators": typeof lib_validators;
+  monthlyPlanner: typeof monthlyPlanner;
   monthlyTests: typeof monthlyTests;
   pageStars: typeof pageStars;
   reportCards: typeof reportCards;

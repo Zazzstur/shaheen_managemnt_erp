@@ -30,6 +30,7 @@ import {
   LogOut,
   Menu,
   NotebookPen,
+  NotebookText,
   Package,
   PencilLine,
   Plus,
@@ -131,6 +132,13 @@ const NAV_GROUPS = [
         label: "Homework",
         icon: NotebookPen,
         roles: ["teacher"],
+      },
+      {
+        href: "/monthly-planner",
+        label: "Monthly planner",
+        icon: NotebookText,
+        roles: ["super_admin", "teacher"],
+        staffRoles: ["teacher", "class_teacher", "incharge"],
       },
       {
         href: "/assignment",

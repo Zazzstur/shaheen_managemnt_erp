@@ -239,6 +239,22 @@ export default defineSchema({
     .index("by_test_and_student", ["testId", "studentId"])
     .index("by_student", ["studentId"]),
 
+  monthlyPlans: defineTable({
+    classId: v.id("classes"),
+    subjectId: v.id("subjects"),
+    month: v.string(),
+    week: v.number(),
+    plan: v.string(),
+    enteredBy: v.id("users"),
+  })
+    .index("by_class_subject_and_month", ["classId", "subjectId", "month"])
+    .index("by_class_subject_month_and_week", [
+      "classId",
+      "subjectId",
+      "month",
+      "week",
+    ]),
+
   transportRoutes: defineTable({
     name: v.string(),
     driverName: v.string(),

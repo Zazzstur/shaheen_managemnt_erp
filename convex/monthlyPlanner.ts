@@ -6,7 +6,12 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { canViewSchoolAdmin, getCurrentUser, rejectObserver } from "./lib/auth";
+import {
+  canViewSchoolAdmin,
+  getCurrentUser,
+  isAssignableTeacher,
+  rejectObserver,
+} from "./lib/auth";
 import { slotsTaughtBy } from "./lib/timetableAssistants";
 
 const PLAN_MAX = 2000;
@@ -24,6 +29,14 @@ const subjectOptionValidator = v.object({
 const planRowValidator = v.object({
   week: v.number(),
   plan: v.string(),
+});
+
+const teacherPlanValidator = v.object({
+  classId: v.id("classes"),
+  classLabel: v.string(),
+  subjectId: v.id("subjects"),
+  subjectName: v.string(),
+  weeks: v.array(planRowValidator),
 });
 
 function classLabel(classroom: { name: string; section: string }) {
@@ -208,6 +221,65 @@ export const listSubjects = query({
       left.subjectName.localeCompare(right.subjectName),
     );
     return options;
+  },
+});
+
+export const forTeacherMonth = query({
+  args: {
+    teacherId: v.id("users"),
+    month: v.string(),
+  },
+  returns: v.array(teacherPlanValidator),
+  handler: async (ctx, args) => {
+    const user = await requirePlannerUser(ctx);
+    if (!canViewSchoolAdmin(user)) {
+      throw new Error("Unauthorized: insufficient role");
+    }
+    parseMonth(args.month);
+    const teacher = await ctx.db.get("users", args.teacherId);
+    if (!teacher || !isAssignableTeacher(teacher)) {
+      throw new ConvexError("Choose a teacher");
+    }
+    const slots = await slotsTaughtBy(ctx, teacher._id);
+    const seen = new Set<string>();
+    const groups = [];
+    for (const slot of slots) {
+      const key = `${slot.classId}:${slot.subjectId}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const classroom = await ctx.db.get("classes", slot.classId);
+      const subject = await ctx.db.get("subjects", slot.subjectId);
+      if (!classroom || !subject) {
+        continue;
+      }
+      const rows = await ctx.db
+        .query("monthlyPlans")
+        .withIndex("by_class_subject_and_month", (q) =>
+          q
+            .eq("classId", slot.classId)
+            .eq("subjectId", slot.subjectId)
+            .eq("month", args.month),
+        )
+        .take(8);
+      groups.push({
+        classId: classroom._id,
+        classLabel: classLabel(classroom),
+        subjectId: subject._id,
+        subjectName: subject.name,
+        weeks: rows
+          .filter((row) => row.week >= 1 && row.week <= 6)
+          .map((row) => ({ week: row.week, plan: row.plan }))
+          .sort((left, right) => left.week - right.week),
+      });
+    }
+    groups.sort(
+      (left, right) =>
+        left.classLabel.localeCompare(right.classLabel) ||
+        left.subjectName.localeCompare(right.subjectName),
+    );
+    return groups;
   },
 });
 

@@ -1157,14 +1157,16 @@ export default function ExamSchedulePage() {
           }
           .admit-card-schedule-title {
             margin: 0;
-            font-size: 11pt;
+            font-size: 10pt;
             font-weight: 700;
             line-height: 1.15;
             text-align: center;
+            text-decoration: underline;
+            text-underline-offset: 0.45mm;
           }
           .admit-card-empty {
             margin: 0.8mm 0 0;
-            font-size: 11pt;
+            font-size: 10pt;
             font-weight: 700;
             line-height: 1.2;
             text-align: center;
@@ -1174,13 +1176,13 @@ export default function ExamSchedulePage() {
             max-width: 100%;
             margin: 0.8mm auto 0;
             border-collapse: separate;
-            border-spacing: 1.35mm 0.15mm;
+            border-spacing: 1.35mm 1.15mm;
             table-layout: auto;
           }
           .admit-card-schedule th,
           .admit-card-schedule td {
-            padding: 0.15mm 0.2mm;
-            font-size: 11pt;
+            padding: 0.2mm 0.2mm;
+            font-size: 10pt;
             font-weight: 700;
             line-height: 1.15;
             text-align: center;

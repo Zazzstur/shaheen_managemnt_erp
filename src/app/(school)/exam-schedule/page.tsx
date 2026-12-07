@@ -458,41 +458,53 @@ function AdmitCardSheet({
           </div>
         ))}
       </dl>
-      <h3 className="admit-card-schedule-title">Exam schedule</h3>
-      {schedule.length === 0 ? (
-        <p className="admit-card-empty">
-          No subjects are scheduled for this exam.
-        </p>
-      ) : (
-        <table className="admit-card-schedule">
-          <thead>
-            <tr>
-              <th scope="col" className="admit-card-date">
-                Date
-              </th>
-              <th scope="col" className="admit-card-subject">
-                Subject
-              </th>
-              <th scope="col" className="admit-card-time">
-                Time
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {schedule.map((line, index) => (
-              <tr
-                key={`${line.date}-${line.subjectName}-${line.startTime ?? ""}-${index}`}
-              >
-                <td className="admit-card-date">{formatAdmitDate(line.date)}</td>
-                <td className="admit-card-subject">{line.subjectName}</td>
-                <td className="admit-card-time">
-                  {formatAdmitTime(line.startTime, line.endTime)}
-                </td>
+      <div className="admit-card-schedule-block">
+        <h3 className="admit-card-schedule-title">Exam schedule</h3>
+        {schedule.length === 0 ? (
+          <p className="admit-card-empty">
+            No subjects are scheduled for this exam.
+          </p>
+        ) : (
+          <table className="admit-card-schedule">
+            <thead>
+              <tr>
+                <th scope="col" className="admit-card-date">
+                  Date
+                </th>
+                <th scope="col" className="admit-card-subject">
+                  Subject
+                </th>
+                <th scope="col" className="admit-card-time">
+                  Time
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {schedule.map((line, index) => (
+                <tr
+                  key={`${line.date}-${line.subjectName}-${line.startTime ?? ""}-${index}`}
+                >
+                  <td className="admit-card-date">{formatAdmitDate(line.date)}</td>
+                  <td className="admit-card-subject">{line.subjectName}</td>
+                  <td className="admit-card-time">
+                    {formatAdmitTime(line.startTime, line.endTime)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <footer className="admit-card-signs">
+        <div className="admit-card-sign">
+          <span className="admit-card-sign-space" />
+          <span className="admit-card-sign-label">Accountant</span>
+        </div>
+        <div className="admit-card-sign">
+          <span className="admit-card-sign-space" />
+          <span className="admit-card-sign-label">Class teacher</span>
+        </div>
+      </footer>
     </article>
   );
 }
@@ -1083,6 +1095,8 @@ export default function ExamSchedulePage() {
           }
           .admit-card {
             box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
             width: 100%;
             height: 100%;
             min-height: 0;
@@ -1120,67 +1134,98 @@ export default function ExamSchedulePage() {
           }
           .admit-card-fields {
             display: grid;
-            grid-template-columns: 28mm 1fr;
+            grid-template-columns: 46mm 1fr;
             column-gap: 1.5mm;
-            row-gap: 0.5mm;
-            margin: 1.6mm 0 0;
-            font-size: 8.5pt;
-            line-height: 1.2;
+            row-gap: 0.4mm;
+            margin: 1.4mm 0 0;
+            font-size: 14.5pt;
+            line-height: 1.12;
           }
           .admit-card-fields dt {
-            font-weight: 600;
+            font-weight: 700;
           }
           .admit-card-fields dd {
             margin: 0;
             overflow-wrap: anywhere;
           }
+          .admit-card-schedule-block {
+            margin-top: 2mm;
+            border-top: 0.4mm solid #000;
+            border-bottom: 0.4mm solid #000;
+            padding: 1.2mm 0 1.3mm;
+            text-align: center;
+          }
           .admit-card-schedule-title {
-            margin: 2mm 0 0;
-            font-size: 8.5pt;
+            margin: 0;
+            font-size: 11pt;
             font-weight: 700;
-            line-height: 1.2;
+            line-height: 1.15;
+            text-align: center;
           }
           .admit-card-empty {
             margin: 0.8mm 0 0;
-            font-size: 8pt;
+            font-size: 11pt;
+            font-weight: 700;
             line-height: 1.2;
+            text-align: center;
           }
           .admit-card-schedule {
-            width: 100%;
-            margin: 0.6mm 0 0;
-            border-collapse: collapse;
-            table-layout: fixed;
+            width: max-content;
+            max-width: 100%;
+            margin: 0.8mm auto 0;
+            border-collapse: separate;
+            border-spacing: 1.35mm 0.15mm;
+            table-layout: auto;
           }
           .admit-card-schedule th,
           .admit-card-schedule td {
-            padding: 0.2mm 1mm 0.2mm 0;
-            font-size: 7.5pt;
-            font-weight: 400;
+            padding: 0.15mm 0.2mm;
+            font-size: 11pt;
+            font-weight: 700;
             line-height: 1.15;
-            text-align: left;
+            text-align: center;
             vertical-align: baseline;
           }
           .admit-card-schedule th {
-            font-weight: 700;
-            font-size: 7pt;
-            padding-bottom: 0.45mm;
+            padding-bottom: 0.2mm;
           }
           .admit-card-schedule tr {
             break-inside: avoid;
             page-break-inside: avoid;
           }
-          .admit-card-date {
-            width: 22mm;
-            white-space: nowrap;
-          }
-          .admit-card-subject {
-            overflow-wrap: anywhere;
-          }
+          .admit-card-date,
+          .admit-card-subject,
           .admit-card-time {
-            width: 32mm;
-            padding-right: 0;
             white-space: nowrap;
-            text-align: right;
+          }
+          .admit-card-signs {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 5mm;
+            margin-top: auto;
+            padding: 2mm 2mm 0.2mm;
+          }
+          .admit-card-sign {
+            display: flex;
+            flex: 1 1 0;
+            flex-direction: column;
+            align-items: center;
+            min-width: 0;
+            text-align: center;
+          }
+          .admit-card-sign-space {
+            display: block;
+            width: 32mm;
+            max-width: 100%;
+            height: 9mm;
+            border-bottom: 0.35mm solid #000;
+          }
+          .admit-card-sign-label {
+            margin-top: 0.8mm;
+            font-size: 10pt;
+            font-weight: 700;
+            line-height: 1.1;
           }
         }
       `}</style>

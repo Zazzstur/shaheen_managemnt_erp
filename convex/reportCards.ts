@@ -9,9 +9,12 @@ import {
 } from "./lib/auth";
 import {
   categoryMaximaValidator,
+  type ClassMaxima,
+  isNotebookOrEnrichmentCategory,
   loadClassMaxima,
   maxForCategory,
   maximaForSubject,
+  offersEnrichmentAndNotebook,
 } from "./lib/examMaxima";
 import { studentName } from "./lib/studentName";
 
@@ -471,6 +474,30 @@ function pickCategoryExam<T extends { title: string }>(
   return current ?? exams.find((exam) => matchesCategory(exam.title, meta));
 }
 
+function offeredReportParts(
+  parts: readonly CategoryId[],
+  classMaxima: ClassMaxima | null,
+) {
+  if (offersEnrichmentAndNotebook(classMaxima)) {
+    return parts;
+  }
+  return parts.filter((part) => !isNotebookOrEnrichmentCategory(part));
+}
+
+function assertEnrichmentAndNotebookAllowed(
+  classMaxima: ClassMaxima | null,
+  category: CategoryId,
+) {
+  if (
+    !offersEnrichmentAndNotebook(classMaxima) &&
+    isNotebookOrEnrichmentCategory(category)
+  ) {
+    throw new ConvexError(
+      "This class does not include subject enrichment or notebook",
+    );
+  }
+}
+
 function assertStoredMark(
   value: number | "AB",
   max: number,
@@ -552,6 +579,7 @@ export const categorySheet = query({
       }),
     ),
     maxima: categoryMaximaValidator,
+    includesEnrichmentAndNotebook: v.boolean(),
   }),
   handler: async (ctx, args) => {
     const user = await requireRoles(ctx, ["super_admin", "teacher"]);
@@ -633,6 +661,25 @@ export const categorySheet = query({
       classLabel: `${classroom.name} ${classroom.section}`.trim(),
       students: rows,
       maxima: maximaForSubject(classMaxima, args.subjectId),
+      includesEnrichmentAndNotebook: offersEnrichmentAndNotebook(classMaxima),
+    };
+  },
+});
+
+export const classMarkParts = query({
+  args: { classId: v.id("classes") },
+  returns: v.object({
+    includesEnrichmentAndNotebook: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    await requireRoles(ctx, ["super_admin", "teacher"]);
+    const classroom = await ctx.db.get("classes", args.classId);
+    if (!classroom) {
+      throw new ConvexError("Class not found");
+    }
+    const classMaxima = await loadClassMaxima(ctx, args.classId);
+    return {
+      includesEnrichmentAndNotebook: offersEnrichmentAndNotebook(classMaxima),
     };
   },
 });
@@ -664,6 +711,7 @@ export const saveCategoryMarks = mutation({
     }
     const meta = categoryMeta[args.category];
     const classMaxima = await loadClassMaxima(ctx, args.classId);
+    assertEnrichmentAndNotebookAllowed(classMaxima, args.category);
     const resolvedMax = maxForCategory(
       classMaxima,
       args.subjectId,
@@ -914,6 +962,7 @@ export const printableReport = query({
     }
     const view = printViews[args.category];
     const classMaxima = await loadClassMaxima(ctx, args.classId);
+    const parts = offeredReportParts(view.parts, classMaxima);
     const exams = await ctx.db
       .query("exams")
       .withIndex("by_class", (q) => q.eq("classId", args.classId))
@@ -973,7 +1022,7 @@ export const printableReport = query({
       CategoryId,
       Awaited<ReturnType<typeof marksBySubject>>
     >();
-    for (const part of view.parts) {
+    for (const part of parts) {
       const examMap = examsBySubject(categoryMeta[part]);
       dedicatedExam.set(part, examMap);
       dedicatedMarks.set(part, await marksBySubject(examMap));
@@ -981,7 +1030,7 @@ export const printableReport = query({
 
     const legacyTerms = [
       ...new Set(
-        view.parts.flatMap((part) => {
+        parts.flatMap((part) => {
           const source = legacyRead[part];
           return source ? [source.term] : [];
         }),
@@ -1003,7 +1052,7 @@ export const printableReport = query({
 
     const subjectIds = [
       ...new Set([
-        ...view.parts.flatMap((part) => [...(dedicatedExam.get(part)?.keys() ?? [])]),
+        ...parts.flatMap((part) => [...(dedicatedExam.get(part)?.keys() ?? [])]),
         ...legacyTerms.flatMap((term) => [...(legacyExam.get(term)?.keys() ?? [])]),
       ]),
     ];
@@ -1024,7 +1073,7 @@ export const printableReport = query({
       }
       const lines = [];
       for (const subjectId of subjectIds) {
-        const partCells = view.parts.map((part) => {
+        const partCells = parts.map((part) => {
           const source = legacyRead[part];
           const legacyRow = source
             ? legacyMarks.get(source.term)?.get(subjectId)?.get(student._id)
@@ -1049,7 +1098,7 @@ export const printableReport = query({
           subjectName: subjectNames.get(subjectId) ?? "Unknown subject",
           total: combined.total,
           maxMarks: combined.maxMarks,
-          ...(view.parts.length > 1
+          ...(parts.length > 1
             ? {
                 parts: partCells.map((cell) => ({
                   label: cell.label,
@@ -1261,16 +1310,17 @@ export const studentAcademicReport = query({
 
       for (const categoryId of studentReportCategories) {
         const view = printViews[categoryId];
+        const parts = offeredReportParts(view.parts, classMaxima);
         const dedicatedExam = new Map<
           CategoryId,
           ReturnType<typeof examsBySubject>
         >();
-        for (const part of view.parts) {
+        for (const part of parts) {
           dedicatedExam.set(part, examsBySubject(categoryMeta[part]));
         }
         const legacyTerms = [
           ...new Set(
-            view.parts.flatMap((part) => {
+            parts.flatMap((part) => {
               const source = legacyRead[part];
               return source ? [source.term] : [];
             }),
@@ -1285,7 +1335,7 @@ export const studentAcademicReport = query({
         }
         const subjectIds = [
           ...new Set([
-            ...view.parts.flatMap((part) => [
+            ...parts.flatMap((part) => [
               ...(dedicatedExam.get(part)?.keys() ?? []),
             ]),
             ...legacyTerms.flatMap((term) => [
@@ -1297,7 +1347,7 @@ export const studentAcademicReport = query({
         for (const subjectId of subjectIds) {
           const subject = await ctx.db.get("subjects", subjectId);
           const partCells = [];
-          for (const part of view.parts) {
+          for (const part of parts) {
             const source = legacyRead[part];
             const dedicated = dedicatedExam.get(part)?.get(subjectId);
             const legacyRowExam = source
@@ -1328,7 +1378,7 @@ export const studentAcademicReport = query({
             subjectName: subject?.name ?? "Unknown subject",
             total: combined.total,
             maxMarks: combined.maxMarks,
-            ...(view.parts.length > 1 ? { parts: partCells } : {}),
+            ...(parts.length > 1 ? { parts: partCells } : {}),
           });
         }
         linesByCategory.set(categoryId, bucket);

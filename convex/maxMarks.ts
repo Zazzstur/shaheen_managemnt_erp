@@ -1,20 +1,39 @@
 import { ConvexError, v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx, mutation, query } from "./_generated/server";
-import { MARK_CAP } from "./lib/examMaxima";
+import { MARK_CAP, resolveTermMaxima } from "./lib/examMaxima";
 import { rejectObserver, requireRoles } from "./lib/auth";
 
 const CLASS_LIMIT = 40;
 const GROUP_SCAN = 100;
 const SLOT_SCAN = 80;
 
-const subjectMaxValidator = v.object({
-  subjectId: v.id("subjects"),
+const termMaxValidator = v.object({
   writtenMax: v.number(),
   periodicTestMax: v.number(),
   enrichmentMax: v.optional(v.number()),
   notebookMax: v.optional(v.number()),
 });
+
+const subjectMaxValidator = v.object({
+  subjectId: v.id("subjects"),
+  halfYearly: termMaxValidator,
+  annual: termMaxValidator,
+});
+
+const subjectRowValidator = v.object({
+  subjectId: v.id("subjects"),
+  subjectName: v.string(),
+  halfYearly: termMaxValidator,
+  annual: termMaxValidator,
+});
+
+type TermInput = {
+  writtenMax: number;
+  periodicTestMax: number;
+  enrichmentMax?: number;
+  notebookMax?: number;
+};
 
 function classLabel(classroom: { name: string; section: string }) {
   return `${classroom.name} ${classroom.section}`.trim();
@@ -33,6 +52,44 @@ function assertMax(value: number, label: string) {
       `${label} must be greater than 0 and at most ${MARK_CAP}`,
     );
   }
+}
+
+function storeTerm(
+  row: TermInput,
+  subjectName: string,
+  termName: string,
+  includesEnrichmentAndNotebook: boolean,
+) {
+  assertMax(row.writtenMax, `${subjectName} ${termName} written max marks`);
+  assertMax(
+    row.periodicTestMax,
+    `${subjectName} ${termName} periodic test max marks`,
+  );
+  if (!includesEnrichmentAndNotebook) {
+    return {
+      writtenMax: row.writtenMax,
+      periodicTestMax: row.periodicTestMax,
+    };
+  }
+  if (row.enrichmentMax === undefined || row.notebookMax === undefined) {
+    throw new ConvexError(
+      `Enter ${termName} subject enrichment and notebook max marks for ${subjectName}`,
+    );
+  }
+  assertMax(
+    row.enrichmentMax,
+    `${subjectName} ${termName} subject enrichment max marks`,
+  );
+  assertMax(
+    row.notebookMax,
+    `${subjectName} ${termName} notebook max marks`,
+  );
+  return {
+    writtenMax: row.writtenMax,
+    periodicTestMax: row.periodicTestMax,
+    enrichmentMax: row.enrichmentMax,
+    notebookMax: row.notebookMax,
+  };
 }
 
 async function requireExamStaff(ctx: QueryCtx | MutationCtx) {
@@ -101,16 +158,7 @@ export const list = query({
           classLabel: v.string(),
         }),
       ),
-      subjects: v.array(
-        v.object({
-          subjectId: v.id("subjects"),
-          subjectName: v.string(),
-          writtenMax: v.number(),
-          periodicTestMax: v.number(),
-          enrichmentMax: v.optional(v.number()),
-          notebookMax: v.optional(v.number()),
-        }),
-      ),
+      subjects: v.array(subjectRowValidator),
     }),
   ),
   handler: async (ctx) => {
@@ -137,17 +185,12 @@ export const list = query({
       const subjects = [];
       for (const row of group.subjects) {
         const subject = await ctx.db.get("subjects", row.subjectId);
+        const terms = resolveTermMaxima(row);
         subjects.push({
           subjectId: row.subjectId,
           subjectName: subject?.name ?? "Unknown subject",
-          writtenMax: row.writtenMax,
-          periodicTestMax: row.periodicTestMax,
-          ...(row.enrichmentMax !== undefined
-            ? { enrichmentMax: row.enrichmentMax }
-            : {}),
-          ...(row.notebookMax !== undefined
-            ? { notebookMax: row.notebookMax }
-            : {}),
+          halfYearly: terms.halfYearly,
+          annual: terms.annual,
         });
       }
       subjects.sort((left, right) =>
@@ -191,6 +234,52 @@ export const subjectsForClasses = query({
     return await subjectsTaughtIn(ctx, args.classIds);
   },
 });
+
+function storedSubjects(
+  subjects: Array<{
+    subjectId: Id<"subjects">;
+    halfYearly: TermInput;
+    annual: TermInput;
+  }>,
+  taughtIds: Set<Id<"subjects">>,
+  names: Map<Id<"subjects">, string>,
+  includesEnrichmentAndNotebook: boolean,
+) {
+  if (subjects.length !== taughtIds.size) {
+    throw new ConvexError(
+      "Enter max marks for every subject taught in the selected classes",
+    );
+  }
+  const seenSubjects = new Set<string>();
+  const stored = [];
+  for (const row of subjects) {
+    if (seenSubjects.has(row.subjectId) || !taughtIds.has(row.subjectId)) {
+      throw new ConvexError(
+        "Enter max marks for every subject taught in the selected classes",
+      );
+    }
+    seenSubjects.add(row.subjectId);
+    const subjectName = names.get(row.subjectId) ?? "Subject";
+    const halfYearly = storeTerm(
+      row.halfYearly,
+      subjectName,
+      "half yearly",
+      includesEnrichmentAndNotebook,
+    );
+    const annual = storeTerm(
+      row.annual,
+      subjectName,
+      "annual",
+      includesEnrichmentAndNotebook,
+    );
+    stored.push({
+      subjectId: row.subjectId,
+      ...halfYearly,
+      annual,
+    });
+  }
+  return stored;
+}
 
 export const create = mutation({
   args: {
@@ -251,44 +340,12 @@ export const create = mutation({
         "Enter max marks for every subject taught in the selected classes",
       );
     }
-    const seenSubjects = new Set<string>();
-    const stored = [];
-    for (const row of args.subjects) {
-      if (seenSubjects.has(row.subjectId) || !taughtIds.has(row.subjectId)) {
-        throw new ConvexError(
-          "Enter max marks for every subject taught in the selected classes",
-        );
-      }
-      seenSubjects.add(row.subjectId);
-      const subjectName = names.get(row.subjectId) ?? "Subject";
-      assertMax(row.writtenMax, `${subjectName} written max marks`);
-      assertMax(row.periodicTestMax, `${subjectName} periodic test max marks`);
-      if (args.includesEnrichmentAndNotebook) {
-        if (row.enrichmentMax === undefined || row.notebookMax === undefined) {
-          throw new ConvexError(
-            `Enter subject enrichment and notebook max marks for ${subjectName}`,
-          );
-        }
-        assertMax(
-          row.enrichmentMax,
-          `${subjectName} subject enrichment max marks`,
-        );
-        assertMax(row.notebookMax, `${subjectName} notebook max marks`);
-        stored.push({
-          subjectId: row.subjectId,
-          writtenMax: row.writtenMax,
-          periodicTestMax: row.periodicTestMax,
-          enrichmentMax: row.enrichmentMax,
-          notebookMax: row.notebookMax,
-        });
-      } else {
-        stored.push({
-          subjectId: row.subjectId,
-          writtenMax: row.writtenMax,
-          periodicTestMax: row.periodicTestMax,
-        });
-      }
-    }
+    const stored = storedSubjects(
+      args.subjects,
+      taughtIds,
+      names,
+      args.includesEnrichmentAndNotebook,
+    );
 
     const groupId = await ctx.db.insert("maxMarkGroups", {
       includesEnrichmentAndNotebook: args.includesEnrichmentAndNotebook,
@@ -298,6 +355,48 @@ export const create = mutation({
       await ctx.db.insert("maxMarkGroupClasses", { groupId, classId });
     }
     return groupId;
+  },
+});
+
+export const update = mutation({
+  args: {
+    groupId: v.id("maxMarkGroups"),
+    subjects: v.array(subjectMaxValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireExamStaff(ctx);
+    rejectObserver(user);
+    const group = await ctx.db.get("maxMarkGroups", args.groupId);
+    if (!group) {
+      throw new ConvexError("Group not found");
+    }
+    const memberships = await ctx.db
+      .query("maxMarkGroupClasses")
+      .withIndex("by_group", (q) => q.eq("groupId", args.groupId))
+      .take(CLASS_LIMIT);
+    const classIds = memberships.map((membership) => membership.classId);
+    if (classIds.length === 0) {
+      throw new ConvexError("This group has no classes");
+    }
+    const taught = await subjectsTaughtIn(ctx, classIds);
+    if (taught.length === 0) {
+      throw new ConvexError(
+        "No subjects are on the timetable for the selected classes",
+      );
+    }
+    const taughtIds = new Set(taught.map((subject) => subject.subjectId));
+    const names = new Map(
+      taught.map((subject) => [subject.subjectId, subject.subjectName]),
+    );
+    const stored = storedSubjects(
+      args.subjects,
+      taughtIds,
+      names,
+      group.includesEnrichmentAndNotebook,
+    );
+    await ctx.db.patch("maxMarkGroups", args.groupId, { subjects: stored });
+    return null;
   },
 });
 

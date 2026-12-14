@@ -429,10 +429,21 @@ export default defineSchema({
     subjects: v.array(
       v.object({
         subjectId: v.id("subjects"),
+        // Top-level maxima are the half-yearly set (also periodic test 1).
         writtenMax: v.number(),
         periodicTestMax: v.number(),
         enrichmentMax: v.optional(v.number()),
         notebookMax: v.optional(v.number()),
+        // Absent on groups saved before terms were split. Readers copy the
+        // half-yearly numbers until an annual set is stored explicitly.
+        annual: v.optional(
+          v.object({
+            writtenMax: v.number(),
+            periodicTestMax: v.number(),
+            enrichmentMax: v.optional(v.number()),
+            notebookMax: v.optional(v.number()),
+          }),
+        ),
       }),
     ),
   }),

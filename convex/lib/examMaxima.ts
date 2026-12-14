@@ -19,6 +19,20 @@ const categoryKind = {
   written_2: "written",
 } as const;
 
+// Periodic test 1 is entered with the half-yearly set. Periodic test 2 is
+// entered with the annual set. Print categories half_yearly and annuals use
+// the same split via their part lists.
+const categoryTerm = {
+  class_test_1: "halfYearly",
+  notebook_1: "halfYearly",
+  enrichment_1: "halfYearly",
+  written_1: "halfYearly",
+  class_test_2: "annual",
+  notebook_2: "annual",
+  enrichment_2: "annual",
+  written_2: "annual",
+} as const;
+
 export type ReportCategoryId = keyof typeof categoryKind;
 type PartKind = (typeof categoryKind)[ReportCategoryId];
 
@@ -33,17 +47,42 @@ export const categoryMaximaValidator = v.object({
   written_2: v.number(),
 });
 
-type SubjectMaxima = {
+export type StoredTermMaxima = {
   writtenMax: number;
   periodicTestMax: number;
   enrichmentMax?: number;
   notebookMax?: number;
 };
 
+type SubjectMaxima = {
+  halfYearly: StoredTermMaxima;
+  annual: StoredTermMaxima;
+};
+
 export type ClassMaxima = {
   includesEnrichmentAndNotebook: boolean;
   bySubject: Map<string, SubjectMaxima>;
 };
+
+function copyTerm(row: StoredTermMaxima): StoredTermMaxima {
+  return {
+    writtenMax: row.writtenMax,
+    periodicTestMax: row.periodicTestMax,
+    ...(row.enrichmentMax !== undefined
+      ? { enrichmentMax: row.enrichmentMax }
+      : {}),
+    ...(row.notebookMax !== undefined ? { notebookMax: row.notebookMax } : {}),
+  };
+}
+
+export function resolveTermMaxima(
+  row: StoredTermMaxima & { annual?: StoredTermMaxima },
+): SubjectMaxima {
+  return {
+    halfYearly: copyTerm(row),
+    annual: row.annual ? copyTerm(row.annual) : copyTerm(row),
+  };
+}
 
 function defaultMaxFor(kind: PartKind) {
   switch (kind) {
@@ -75,12 +114,21 @@ export async function loadClassMaxima(
   }
   const bySubject = new Map<string, SubjectMaxima>();
   for (const row of group.subjects) {
-    bySubject.set(row.subjectId, row);
+    bySubject.set(row.subjectId, resolveTermMaxima(row));
   }
   return {
     includesEnrichmentAndNotebook: group.includesEnrichmentAndNotebook,
     bySubject,
   };
+}
+
+export function offersEnrichmentAndNotebook(group: ClassMaxima | null) {
+  return !group || group.includesEnrichmentAndNotebook;
+}
+
+export function isNotebookOrEnrichmentCategory(category: ReportCategoryId) {
+  const kind = categoryKind[category];
+  return kind === "notebook" || kind === "enrichment";
 }
 
 export function maxForCategory(
@@ -97,19 +145,20 @@ export function maxForCategory(
   if (!row) {
     return fallback;
   }
+  const term = row[categoryTerm[category]];
   if (kind === "written") {
-    return row.writtenMax;
+    return term.writtenMax;
   }
   if (kind === "periodic") {
-    return row.periodicTestMax;
+    return term.periodicTestMax;
   }
   if (!group.includesEnrichmentAndNotebook) {
     return fallback;
   }
   if (kind === "notebook") {
-    return row.notebookMax ?? fallback;
+    return term.notebookMax ?? fallback;
   }
-  return row.enrichmentMax ?? fallback;
+  return term.enrichmentMax ?? fallback;
 }
 
 export function maximaForSubject(

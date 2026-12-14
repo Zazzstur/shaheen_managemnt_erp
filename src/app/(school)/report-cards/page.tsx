@@ -69,6 +69,13 @@ const PRINT_CATEGORIES = [
 
 type ReportCategory = (typeof CATEGORIES)[number]["id"];
 type PrintCategory = (typeof PRINT_CATEGORIES)[number]["id"];
+
+const OPTIONAL_CATEGORY_IDS = new Set<ReportCategory>([
+  "notebook_1",
+  "notebook_2",
+  "enrichment_1",
+  "enrichment_2",
+]);
 type CategorySheet = FunctionReturnType<typeof api.reportCards.categorySheet>;
 type SheetStudent = CategorySheet["students"][number];
 
@@ -232,7 +239,25 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
     api.reportCards.categorySheet,
     classId && subjectId ? { classId, subjectId } : "skip",
   );
-  const selectedCategory = CATEGORIES.find((item) => item.id === category);
+  const markParts = useQuery(
+    api.reportCards.classMarkParts,
+    classId ? { classId } : "skip",
+  );
+  const visibleCategories = CATEGORIES.filter((item) => {
+    if (!OPTIONAL_CATEGORY_IDS.has(item.id)) {
+      return true;
+    }
+    if (!classId) {
+      return true;
+    }
+    return markParts?.includesEnrichmentAndNotebook === true;
+  });
+  const categoryVisible = visibleCategories.some((item) => item.id === category);
+  const selectedCategory = categoryVisible
+    ? CATEGORIES.find((item) => item.id === category)
+    : undefined;
+  const hideOptionalParts =
+    Boolean(classId) && markParts?.includesEnrichmentAndNotebook === false;
   const classOptions = (assignments ?? []).filter(
     (assignment, index, list) =>
       list.findIndex((item) => item.classId === assignment.classId) === index,
@@ -253,6 +278,19 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
       setSubjectId("");
     }
   }, [assignments, classId, subjectId]);
+
+  useEffect(() => {
+    if (!category || !OPTIONAL_CATEGORY_IDS.has(category)) {
+      return;
+    }
+    if (!classId || markParts === undefined) {
+      return;
+    }
+    if (!markParts.includesEnrichmentAndNotebook) {
+      setCategory("");
+      setSeededKey("");
+    }
+  }, [category, classId, markParts]);
 
   useEffect(() => {
     if (focusApplied.current || assignments === undefined) {
@@ -357,8 +395,9 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Report cards</h1>
           <p className="text-sm text-muted-foreground">
-            Choose a class, subject, and category. Periodic test, notebook,
-            subject enrichment, and written are each entered on their own.
+            {hideOptionalParts
+              ? "Choose a class, subject, and category. Periodic test and written are each entered on their own."
+              : "Choose a class, subject, and category. Periodic test, notebook, subject enrichment, and written are each entered on their own."}
           </p>
         </div>
       ) : null}
@@ -366,8 +405,9 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
         <CardHeader>
           <CardTitle>Subject marks</CardTitle>
           <CardDescription>
-            Periodic test, notebook, subject enrichment, and written, each
-            numbered 1 and 2.
+            {hideOptionalParts
+              ? "Periodic test and written, each numbered 1 and 2."
+              : "Periodic test, notebook, subject enrichment, and written, each numbered 1 and 2."}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-3">
@@ -446,15 +486,18 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
           <div className="space-y-2">
             <Label>Category</Label>
             <Select
-              value={category || null}
+              value={categoryVisible ? category : null}
               items={Object.fromEntries(
-                CATEGORIES.map((item) => [
+                visibleCategories.map((item) => [
                   item.id,
                   categoryMenuLabel(item.id, sheet?.maxima),
                 ]),
               )}
               onValueChange={(value) => {
-                if (isReportCategory(value)) {
+                if (
+                  isReportCategory(value) &&
+                  visibleCategories.some((item) => item.id === value)
+                ) {
                   setCategory(value);
                   setSeededKey("");
                 }
@@ -468,7 +511,7 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
                 </span>
               </SelectTrigger>
               <SelectContent>
-                {CATEGORIES.map((item) => (
+                {visibleCategories.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
                     {categoryMenuLabel(item.id, sheet?.maxima)}
                   </SelectItem>

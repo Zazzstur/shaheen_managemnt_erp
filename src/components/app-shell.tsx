@@ -36,6 +36,7 @@ import {
   Plus,
   Landmark,
   Receipt,
+  Scale,
   School,
   ScrollText,
   Star,
@@ -258,6 +259,12 @@ const EXAM_LINKS = [
     href: "/report-cards",
     label: "Report cards",
     icon: FileText,
+    roles: ["super_admin", "teacher"],
+  },
+  {
+    href: "/max-marks",
+    label: "Max marks",
+    icon: Scale,
     roles: ["super_admin", "teacher"],
   },
   {

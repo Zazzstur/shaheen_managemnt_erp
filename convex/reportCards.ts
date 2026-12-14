@@ -7,6 +7,12 @@ import {
   requireRoles,
   requireSchoolViewer,
 } from "./lib/auth";
+import {
+  categoryMaximaValidator,
+  loadClassMaxima,
+  maxForCategory,
+  maximaForSubject,
+} from "./lib/examMaxima";
 import { studentName } from "./lib/studentName";
 
 async function assertTeacherAssigned(
@@ -368,6 +374,7 @@ const reportCategoryValidator = v.union(
 );
 
 // One class stores an exam per subject for every category below.
+// maxMarks here are the defaults used when a class has no max-marks group.
 const categoryExamScan = 320;
 
 // Older periodic exams are still titled "Class test 1/2".
@@ -544,6 +551,7 @@ export const categorySheet = query({
         written2: storedOrEmptyValidator,
       }),
     ),
+    maxima: categoryMaximaValidator,
   }),
   handler: async (ctx, args) => {
     const user = await requireRoles(ctx, ["super_admin", "teacher"]);
@@ -620,9 +628,11 @@ export const categorySheet = query({
       });
     }
     rows.sort((a, b) => a.studentName.localeCompare(b.studentName));
+    const classMaxima = await loadClassMaxima(ctx, args.classId);
     return {
       classLabel: `${classroom.name} ${classroom.section}`.trim(),
       students: rows,
+      maxima: maximaForSubject(classMaxima, args.subjectId),
     };
   },
 });
@@ -653,6 +663,12 @@ export const saveCategoryMarks = mutation({
       throw new ConvexError("Too many students in one save");
     }
     const meta = categoryMeta[args.category];
+    const classMaxima = await loadClassMaxima(ctx, args.classId);
+    const resolvedMax = maxForCategory(
+      classMaxima,
+      args.subjectId,
+      args.category,
+    );
     const classroom = await ctx.db.get("classes", args.classId);
     if (!classroom) {
       throw new ConvexError("Class not found");
@@ -679,8 +695,8 @@ export const saveCategoryMarks = mutation({
       }
       assertStoredMark(
         mark.marksObtained,
-        meta.maxMarks,
-        `${name}: marks must be between 0 and ${meta.maxMarks}, or AB`,
+        resolvedMax,
+        `${name}: marks must be between 0 and ${resolvedMax}, or AB`,
       );
     }
 
@@ -711,16 +727,32 @@ export const saveCategoryMarks = mutation({
           classId: args.classId,
           subjectId: args.subjectId,
           date: args.date,
-          maxMarks: meta.maxMarks,
+          maxMarks: resolvedMax,
         });
     if (
       existingExam &&
-      (existingExam.maxMarks !== meta.maxMarks ||
+      (existingExam.maxMarks !== resolvedMax ||
         existingExam.title !== meta.title)
     ) {
+      if (existingExam.maxMarks !== resolvedMax) {
+        const storedMarks = await ctx.db
+          .query("marks")
+          .withIndex("by_exam", (q) => q.eq("examId", existingExam._id))
+          .take(80);
+        for (const row of storedMarks) {
+          if (
+            typeof row.marksObtained === "number" &&
+            row.marksObtained > resolvedMax
+          ) {
+            throw new ConvexError(
+              "Max marks is lower than a mark already saved",
+            );
+          }
+        }
+      }
       await ctx.db.patch("exams", examId, {
         title: meta.title,
-        maxMarks: meta.maxMarks,
+        maxMarks: resolvedMax,
       });
     }
 
@@ -881,6 +913,7 @@ export const printableReport = query({
       throw new Error("Class not found");
     }
     const view = printViews[args.category];
+    const classMaxima = await loadClassMaxima(ctx, args.classId);
     const exams = await ctx.db
       .query("exams")
       .withIndex("by_class", (q) => q.eq("classId", args.classId))
@@ -1004,7 +1037,7 @@ export const printableReport = query({
                 ?.marksObtained,
               source ? legacyPart(legacyRow, source.part) : undefined,
             ),
-            maxMarks: categoryMeta[part].maxMarks,
+            maxMarks: maxForCategory(classMaxima, subjectId, part),
           };
         });
         const combined = combineBundle(partCells);
@@ -1184,6 +1217,7 @@ export const studentAcademicReport = query({
         continue;
       }
       const classLabel = roomLabel(classroom);
+      const classMaxima = await loadClassMaxima(ctx, classId);
       const exams = await ctx.db
         .query("exams")
         .withIndex("by_class", (q) => q.eq("classId", classId))
@@ -1282,7 +1316,7 @@ export const studentAcademicReport = query({
                 dedicatedMark?.marksObtained,
                 source ? legacyPart(legacyMark ?? undefined, source.part) : undefined,
               ),
-              maxMarks: categoryMeta[part].maxMarks,
+              maxMarks: maxForCategory(classMaxima, subjectId, part),
             });
           }
           const combined = combineBundle(partCells);

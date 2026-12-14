@@ -423,4 +423,24 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_and_path", ["userId", "path"]),
+
+  maxMarkGroups: defineTable({
+    includesEnrichmentAndNotebook: v.boolean(),
+    subjects: v.array(
+      v.object({
+        subjectId: v.id("subjects"),
+        writtenMax: v.number(),
+        periodicTestMax: v.number(),
+        enrichmentMax: v.optional(v.number()),
+        notebookMax: v.optional(v.number()),
+      }),
+    ),
+  }),
+
+  maxMarkGroupClasses: defineTable({
+    groupId: v.id("maxMarkGroups"),
+    classId: v.id("classes"),
+  })
+    .index("by_class", ["classId"])
+    .index("by_group", ["groupId"]),
 });

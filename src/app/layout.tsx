@@ -19,7 +19,6 @@ const geistMono = Geist_Mono({
 const hindi = Noto_Sans_Devanagari({
   variable: "--font-hindi",
   subsets: ["devanagari"],
-  weight: ["400", "600"],
 });
 
 const urdu = Noto_Nastaliq_Urdu({

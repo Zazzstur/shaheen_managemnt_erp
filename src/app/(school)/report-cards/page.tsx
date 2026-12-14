@@ -50,14 +50,14 @@ function gradeFor(percent: number | null) {
 }
 
 const CATEGORIES = [
-  { id: "class_test_1", label: "Periodic test 1 — 20", max: 20 },
-  { id: "notebook_1", label: "Notebook 1 — 5", max: 5 },
-  { id: "enrichment_1", label: "Subject enrichment 1 — 5", max: 5 },
-  { id: "written_1", label: "Written 1 — 80", max: 80 },
-  { id: "class_test_2", label: "Periodic test 2 — 20", max: 20 },
-  { id: "notebook_2", label: "Notebook 2 — 5", max: 5 },
-  { id: "enrichment_2", label: "Subject enrichment 2 — 5", max: 5 },
-  { id: "written_2", label: "Written 2 — 80", max: 80 },
+  { id: "class_test_1", label: "Periodic test 1", defaultMax: 20 },
+  { id: "notebook_1", label: "Notebook 1", defaultMax: 5 },
+  { id: "enrichment_1", label: "Subject enrichment 1", defaultMax: 5 },
+  { id: "written_1", label: "Written 1", defaultMax: 80 },
+  { id: "class_test_2", label: "Periodic test 2", defaultMax: 20 },
+  { id: "notebook_2", label: "Notebook 2", defaultMax: 5 },
+  { id: "enrichment_2", label: "Subject enrichment 2", defaultMax: 5 },
+  { id: "written_2", label: "Written 2", defaultMax: 80 },
 ] as const;
 
 const PRINT_CATEGORIES = [
@@ -74,6 +74,23 @@ type SheetStudent = CategorySheet["students"][number];
 
 function isReportCategory(value: string | null): value is ReportCategory {
   return CATEGORIES.some((item) => item.id === value);
+}
+
+function categoryMax(
+  category: ReportCategory,
+  maxima: CategorySheet["maxima"] | undefined,
+) {
+  const fallback =
+    CATEGORIES.find((item) => item.id === category)?.defaultMax ?? 0;
+  return maxima?.[category] ?? fallback;
+}
+
+function categoryMenuLabel(
+  category: ReportCategory,
+  maxima: CategorySheet["maxima"] | undefined,
+) {
+  const item = CATEGORIES.find((entry) => entry.id === category);
+  return `${item?.label ?? category} — ${categoryMax(category, maxima)}`;
 }
 
 function isPrintCategory(value: string | null): value is PrintCategory {
@@ -305,10 +322,10 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
         marks.push({ studentId: student.studentId, cleared: true });
         continue;
       }
-      const parsed = parseMarkField(raw, selectedCategory.max);
+      const parsed = parseMarkField(raw, categoryMax(category, sheet.maxima));
       if (parsed.state === "invalid" || parsed.state === "empty") {
         toast.error(
-          `${student.studentName}: marks must be between 0 and ${selectedCategory.max}, or AB`,
+          `${student.studentName}: marks must be between 0 and ${categoryMax(category, sheet.maxima)}, or AB`,
         );
         return;
       }
@@ -431,7 +448,10 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
             <Select
               value={category || null}
               items={Object.fromEntries(
-                CATEGORIES.map((item) => [item.id, item.label]),
+                CATEGORIES.map((item) => [
+                  item.id,
+                  categoryMenuLabel(item.id, sheet?.maxima),
+                ]),
               )}
               onValueChange={(value) => {
                 if (isReportCategory(value)) {
@@ -442,13 +462,15 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
             >
               <SelectTrigger className="w-full">
                 <span className="truncate">
-                  {selectedCategory?.label ?? "Select category"}
+                  {selectedCategory
+                    ? categoryMenuLabel(selectedCategory.id, sheet?.maxima)
+                    : "Select category"}
                 </span>
               </SelectTrigger>
               <SelectContent>
                 {CATEGORIES.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.label}
+                    {categoryMenuLabel(item.id, sheet?.maxima)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -463,10 +485,11 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
         <Card>
           <CardHeader>
             <CardTitle>
-              {subjectName} · {selectedCategory.label}
+              {subjectName} · {categoryMenuLabel(selectedCategory.id, sheet.maxima)}
             </CardTitle>
             <CardDescription>
-              {sheet.classLabel} · enter marks out of {selectedCategory.max}
+              {sheet.classLabel} · enter marks out of{" "}
+              {categoryMax(selectedCategory.id, sheet.maxima)}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -494,12 +517,17 @@ function TeacherMarksEntry({ showHeading = true }: { showHeading?: boolean }) {
                       <Input
                         id={`score-${student.studentId}`}
                         inputMode="text"
-                        placeholder={`Out of ${selectedCategory.max}`}
+                        placeholder={`Out of ${categoryMax(selectedCategory.id, sheet.maxima)}`}
                         aria-label={`${student.studentName} marks`}
                         value={scores[student.studentId] ?? ""}
                         onChange={(event) => {
                           const next = event.target.value;
-                          if (!markWithinMax(next, selectedCategory.max)) {
+                          if (
+                            !markWithinMax(
+                              next,
+                              categoryMax(selectedCategory.id, sheet.maxima),
+                            )
+                          ) {
                             return;
                           }
                           setScores((current) => ({

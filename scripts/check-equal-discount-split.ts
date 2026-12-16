@@ -1,4 +1,7 @@
-import { allocateCollectionDiscount } from "../convex/lib/feeLedger";
+import {
+  allocateCollectionDiscount,
+  buildFeeAccount,
+} from "../convex/lib/feeLedger";
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -10,120 +13,114 @@ function paise(value: number) {
   return Math.round(value * 100);
 }
 
-const months = [
-  "2026-04",
-  "2026-05",
-  "2026-06",
-  "2026-07",
-  "2026-08",
-  "2026-09",
-  "2026-10",
-].map((month) => ({ month, balance: 1000 }));
+const mayToJuly = [
+  { month: "2026-05", balance: 1000 },
+  { month: "2026-06", balance: 1000 },
+  { month: "2026-07", balance: 1000 },
+];
 
-const lines = allocateCollectionDiscount({
-  method: "equal",
-  discount: 800,
-  amount: 3200,
-  months,
+const clearedMay = allocateCollectionDiscount({
+  discount: 1000,
+  months: mayToJuly,
 });
-
-assert(lines.length === 4, `expected 4 discount lines, got ${lines.length}`);
-for (let index = 0; index < 4; index += 1) {
-  assert(
-    lines[index].month === months[index].month && lines[index].amount === 200,
-    `expected 200 on ${months[index].month}, got ${lines[index].amount} on ${lines[index].month}`,
-  );
-}
 assert(
-  paise(lines.reduce((sum, line) => sum + line.amount, 0)) === 80000,
-  "equal split must sum to the discount",
+  clearedMay.length === 1 &&
+    clearedMay[0].month === "2026-05" &&
+    clearedMay[0].amount === 1000,
+  "discount should clear the oldest month first",
 );
 
-const odd = allocateCollectionDiscount({
-  method: "equal",
-  discount: 800.03,
-  amount: 3200,
-  months,
+const partialJune = allocateCollectionDiscount({
+  discount: 1500,
+  months: mayToJuly,
 });
-const oddAmounts = odd.map((line) => line.amount);
 assert(
-  oddAmounts.join(",") === "200,200.01,200.01,200.01",
-  `leftover paise should sit on the last included months, got ${oddAmounts.join(",")}`,
-);
-assert(
-  paise(odd.reduce((sum, line) => sum + line.amount, 0)) === 80003,
-  "odd equal split must sum to the discount",
+  partialJune.map((line) => `${line.month}:${line.amount}`).join(",") ===
+    "2026-05:1000,2026-06:500",
+  "discount should continue into the next month when the first is full",
 );
 
-const uneven = allocateCollectionDiscount({
-  method: "equal",
-  discount: 800,
-  amount: 3200,
+const unsorted = allocateCollectionDiscount({
+  discount: 1000.1,
   months: [
-    { month: "2026-04", balance: 2000 },
-    { month: "2026-05", balance: 2000 },
-    { month: "2026-06", balance: 1000 },
     { month: "2026-07", balance: 1000 },
+    { month: "2026-05", balance: 1000 },
+    { month: "2026-06", balance: 0 },
   ],
 });
 assert(
-  uneven.map((line) => `${line.month}:${line.amount}`).join(",") ===
-    "2026-04:400,2026-05:400",
-  `expected the first two months only, got ${JSON.stringify(uneven)}`,
+  unsorted.map((line) => `${line.month}:${line.amount}`).join(",") ===
+    "2026-05:1000,2026-07:0.1",
+  "discount should skip a paid month and stay paise-accurate",
+);
+assert(
+  paise(unsorted.reduce((sum, line) => sum + line.amount, 0)) === 100010,
+  "partial discount must sum to the entered paise",
 );
 
-const first = allocateCollectionDiscount({
-  method: "first",
-  discount: 800,
-  amount: 3200,
-  months,
+assert(
+  allocateCollectionDiscount({ discount: 0, months: mayToJuly }).length === 0,
+  "a zero discount records no lines",
+);
+
+let rejected = false;
+try {
+  allocateCollectionDiscount({ discount: 3000.01, months: mayToJuly });
+} catch (error) {
+  rejected =
+    error instanceof Error &&
+    error.message === "Discount cannot be larger than the dues being collected";
+}
+assert(rejected, "discount above the covered due must be rejected");
+
+const discountFirst = buildFeeAccount({
+  monthlyRate: 1000,
+  paid: 2000,
+  fromMonth: "2026-05",
+  throughMonth: "2026-07",
+  asOfMonth: "2026-07",
+  feeYearStart: 2026,
+  monthDiscounts: { "2026-05": 1000 },
+  directedPayments: [{ amount: 2000 }],
 });
 assert(
-  first.length === 1 && first[0].month === "2026-04" && first[0].amount === 800,
-  "first-month split should stay on the earliest month",
+  discountFirst.months.map((month) => `${month.month}:${month.discount}:${month.applied}:${month.balance}`).join(",") ===
+    "2026-05:1000:0:0,2026-06:0:1000:0,2026-07:0:1000:0",
+  "discount clears May, then cash pays June and July",
 );
 
-const last = allocateCollectionDiscount({
-  method: "last",
-  discount: 800,
-  amount: 3200,
-  months,
+const partialThenCash = buildFeeAccount({
+  monthlyRate: 1000,
+  paid: 800,
+  fromMonth: "2026-05",
+  throughMonth: "2026-07",
+  asOfMonth: "2026-07",
+  feeYearStart: 2026,
+  monthDiscounts: { "2026-05": 400 },
+  directedPayments: [{ amount: 800 }],
 });
 assert(
-  last.length === 1 && last[0].month === "2026-10" && last[0].amount === 800,
-  "last-month split should stay on the latest month",
+  partialThenCash.months.map((month) => `${month.month}:${month.balance}:${month.applied}`).join(",") ===
+    "2026-05:0:600,2026-06:800:200,2026-07:1000:0",
+  "cash should finish the partly discounted month, then the next month",
 );
 
-let rejectedEmpty = false;
-try {
-  allocateCollectionDiscount({
-    method: "equal",
-    discount: 100,
-    amount: 100,
-    months,
-  });
-} catch (error) {
-  rejectedEmpty = error instanceof Error && error.message.includes("No fee month");
-}
-assert(rejectedEmpty, "expected a rejection when no month is fully covered");
-
-let rejectedShare = false;
-try {
-  allocateCollectionDiscount({
-    method: "equal",
-    discount: 100,
-    amount: 100,
-    months: [{ month: "2026-04", balance: 50 }, ...months.slice(1)],
-  });
-} catch (error) {
-  rejectedShare =
-    error instanceof Error && error.message.includes("does not have enough left");
-}
+const tickedLater = buildFeeAccount({
+  monthlyRate: 1000,
+  paid: 1000,
+  fromMonth: "2026-05",
+  throughMonth: "2026-07",
+  asOfMonth: "2026-07",
+  feeYearStart: 2026,
+  monthDiscounts: { "2026-06": 1000 },
+  directedPayments: [{ amount: 1000, months: ["2026-06", "2026-07"] }],
+});
 assert(
-  rejectedShare,
-  "expected a rejection when an included month cannot hold its share",
+  tickedLater.months.map((month) => `${month.month}:${month.balance}`).join(",") ===
+    "2026-05:1000,2026-06:0,2026-07:0",
+  "ticked later months must leave the earlier month pending",
 );
 
 console.log(
-  "equal split ok: 200 on April–July, 0 after; leftover paise on the last included months",
+  "discount then cash: oldest covered month first; unticked months stay pending",
 );

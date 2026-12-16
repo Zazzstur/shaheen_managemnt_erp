@@ -8,6 +8,7 @@ const isSignInPage = createRouteMatcher(["/sign-in"]);
 const isProtectedRoute = createRouteMatcher([
   "/dashboard(.*)",
   "/admin(.*)",
+  "/admin/discounts(.*)",
   "/teacher(.*)",
   "/timetable(.*)",
   "/classes(.*)",

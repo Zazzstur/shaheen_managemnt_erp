@@ -2,10 +2,15 @@ import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { MutationCtx, QueryCtx, mutation, query } from "./_generated/server";
 import { academicSchedule } from "./lib/classHistory";
+import { academicConcessionForStudent } from "./lib/discountBracket";
 import {
   academicFeeBreakdown,
   academicMonthDiscounts,
+  academicMonthDiscountsWithConcession,
+  applySiblingConcession,
   buildFeeAccount,
+  concessionRupees,
+  directedPaymentsForKind,
   monthKeyFromTimestamp,
 } from "./lib/feeLedger";
 import { Doc, Id } from "./_generated/dataModel";
@@ -1042,7 +1047,7 @@ export const exportRows = query({
       const present = marks.filter(
         (row) => row.status === "present" || row.status === "late",
       ).length;
-      const discountValue = student.discountValue ?? 0;
+      const discountValue = ledger.discountValue ?? 0;
       const assignment = await ctx.db
         .query("studentTransport")
         .withIndex("by_student", (q) => q.eq("studentId", student._id))
@@ -1083,14 +1088,14 @@ export const exportRows = query({
         previousSchoolOther: filled(student.previousSchoolOther),
         previousSchoolName: filled(student.previousSchoolName),
         discountAmount:
-          student.discountType === "amount" && discountValue > 0
+          ledger.discountType === "amount" && discountValue > 0
             ? String(discountValue)
             : "",
         discountPercent:
-          student.discountType === "percent" && discountValue > 0
+          ledger.discountType === "percent" && discountValue > 0
             ? String(discountValue)
             : "",
-        description: filled(student.discountReason),
+        description: filled(ledger.discountReason),
         admissionDate: filled(student.admissionDate),
         status: student.status,
         monthlyFee: ledger.monthlyFee,
@@ -1292,16 +1297,23 @@ async function studentLedger(
   classroom: Doc<"classes"> | null,
   asOf: string,
 ) {
+  const concession = await academicConcessionForStudent(ctx, student);
   const breakdown = academicFeeBreakdown({
     baseTuitionFee: classroom?.baseTuitionFee,
     extraFees: classroom?.extraFees,
     tuitionCycle: classroom?.tuitionCycle,
-    discountType: student.discountType,
-    discountValue: student.discountValue,
+    discountType: concession.discountType,
+    discountValue: concession.discountValue,
   });
+  const concessionFields = {
+    discountType: concession.discountType,
+    discountValue: concession.discountValue,
+    discountReason: concession.discountReason,
+  };
   if (!classroom) {
     return {
       ...breakdown,
+      ...concessionFields,
       billed: 0,
       paid: 0,
       due: 0,
@@ -1331,11 +1343,35 @@ async function studentLedger(
     }
   }
 
+  const ledgerRows = payments.map((payment) => ({
+    kind: payment.kind,
+    amount: payment.amount,
+    ...(payment.months && payment.months.length > 0
+      ? { months: payment.months }
+      : {}),
+    createdAt: payment._creationTime,
+  }));
+  const invoicePaid = roundMoney(
+    invoices.reduce((sum, fee) => sum + (fee.paidAmount ?? 0), 0),
+  );
   const academic = buildFeeAccount({
     monthlyRate: schedule.monthlyRate,
     ...(schedule.monthCharges ? { monthCharges: schedule.monthCharges } : {}),
-    monthDiscounts: academicMonthDiscounts(payments),
+    monthDiscounts: academicMonthDiscountsWithConcession({
+      fromMonth,
+      throughMonth,
+      monthlyDiscount: schedule.monthlyDiscount,
+      ...(schedule.monthAssignedDiscounts
+        ? { monthAssignedDiscounts: schedule.monthAssignedDiscounts }
+        : {}),
+      collectionDiscounts: academicMonthDiscounts(payments),
+    }),
     paid: academicPaid,
+    directedPayments: directedPaymentsForKind(
+      "academic",
+      ledgerRows,
+      invoicePaid,
+    ),
     fromMonth,
     throughMonth,
     asOfMonth,
@@ -1354,6 +1390,7 @@ async function studentLedger(
     const transport = buildFeeAccount({
       monthlyRate: transportMonthly,
       paid: transportPaid,
+      directedPayments: directedPaymentsForKind("transport", ledgerRows),
       fromMonth: laterMonth(
         monthKeyFromTimestamp(assignment._creationTime),
         fromMonth,
@@ -1366,8 +1403,24 @@ async function studentLedger(
     transportCharged = transport.chargedToDate;
   }
 
+  const siblingRaw = schedule.sibling
+    ? concessionRupees(
+        schedule.sibling.kind,
+        schedule.sibling.value,
+        breakdown.classMonthly,
+      )
+    : 0;
+  const stacked = applySiblingConcession(
+    breakdown.classMonthly,
+    breakdown.discountAmount,
+    siblingRaw,
+  );
+
   return {
     ...breakdown,
+    discountAmount: stacked.discountAmount,
+    monthlyFee: stacked.monthlyFee,
+    ...concessionFields,
     billed: roundMoney(academic.chargedToDate + transportCharged),
     paid: roundMoney(academicPaid + transportPaid),
     due: roundMoney(academic.due + transportDue),
@@ -1426,9 +1479,9 @@ export const profile = query({
       previousSchoolOther: student.previousSchoolOther,
       previousSchoolName: student.previousSchoolName,
       admissionDate: student.admissionDate,
-      discountType: student.discountType,
-      discountValue: student.discountValue,
-      discountReason: student.discountReason,
+      discountType: ledger.discountType,
+      discountValue: ledger.discountValue,
+      discountReason: ledger.discountReason,
       classMonthlyFee: ledger.classMonthly,
       monthlyFee: ledger.monthlyFee,
       discountAmount: ledger.discountAmount,

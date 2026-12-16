@@ -73,7 +73,7 @@ export const discountTypeValidator = v.union(
   v.literal("amount"),
 );
 
-/** How a one-time academic collection discount is spread across the fee year. */
+/** Stored on older payments that spread a discount equally, from the first month, or from the last month. New payments do not set this. */
 export const collectionDiscountMethodValidator = v.union(
   v.literal("equal"),
   v.literal("first"),

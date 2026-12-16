@@ -66,6 +66,7 @@ const STAR_RULES: readonly StarRule[] = [
     staffRoles: ["incharge"],
   },
   { path: "/admin/fees", roles: ["super_admin", "parent", "student"] },
+  { path: "/admin/discounts", roles: ["super_admin", "parent", "student"] },
   { path: "/expenses", roles: ["super_admin"] },
   { path: "/cash-flow", roles: ["super_admin"] },
 ];
@@ -98,6 +99,7 @@ const OFFICE_PREFIXES = [
   "/admin/users",
   "/admin/staff",
   "/admin/fees",
+  "/admin/discounts",
   "/stock",
   "/expenses",
   "/cash-flow",

@@ -18,6 +18,7 @@ const OFFICE_PREFIXES = [
   "/admin/users",
   "/admin/staff",
   "/admin/fees",
+  "/admin/discounts",
   "/stock",
   "/expenses",
   "/cash-flow",

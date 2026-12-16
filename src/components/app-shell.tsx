@@ -35,6 +35,7 @@ import {
   PencilLine,
   Plus,
   Landmark,
+  BadgePercent,
   Receipt,
   Scale,
   School,
@@ -188,6 +189,12 @@ const NAV_GROUPS = [
         href: "/admin/fees",
         label: "Fees",
         icon: Receipt,
+        roles: ["super_admin", "parent", "student"],
+      },
+      {
+        href: "/admin/discounts",
+        label: "Discount",
+        icon: BadgePercent,
         roles: ["super_admin", "parent", "student"],
       },
       {

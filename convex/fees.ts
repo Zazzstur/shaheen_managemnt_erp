@@ -27,13 +27,17 @@ import {
 import { academicSchedule } from "./lib/classHistory";
 import {
   academicMonthDiscounts,
+  academicMonthDiscountsWithConcession,
   allocateCollectionDiscount,
   allocatePayment,
+  balanceOfMonths,
   buildFeeAccount,
+  directedPaymentsForKind,
   dueInRange,
   feeYearLabel,
   feeYearStartYear,
   monthKeyFromTimestamp,
+  parseFeeMonth,
   roundMoney,
 } from "./lib/feeLedger";
 
@@ -274,6 +278,25 @@ const feeStatementValidator = v.object({
   classLabel: v.string(),
   classColor: v.optional(v.string()),
   year: v.string(),
+  academicBracket: v.optional(
+    v.object({
+      bracketId: v.id("discountBrackets"),
+      name: v.string(),
+      kind: v.union(v.literal("percent"), v.literal("amount")),
+      value: v.number(),
+      reason: v.string(),
+      monthlyAmount: v.number(),
+    }),
+  ),
+  academicSibling: v.optional(
+    v.object({
+      kind: v.union(v.literal("percent"), v.literal("amount")),
+      value: v.number(),
+      reason: v.string(),
+      monthlyAmount: v.number(),
+      tiedForLowest: v.boolean(),
+    }),
+  ),
   academicEarlierPayments: v.number(),
   academic: feeAccountValidator,
   transportAssigned: v.boolean(),
@@ -328,77 +351,204 @@ function trimmed(value: string | undefined) {
   return text ? text : undefined;
 }
 
-async function collectionDiscountForSettlement(
+function academicLedgerDiscounts(
+  schedule: {
+    fromMonth: string;
+    throughMonth: string;
+    monthlyDiscount: number;
+    monthAssignedDiscounts?: Record<string, number>;
+  },
+  payments: Parameters<typeof academicMonthDiscounts>[0],
+) {
+  return academicMonthDiscountsWithConcession({
+    fromMonth: schedule.fromMonth,
+    throughMonth: schedule.throughMonth,
+    monthlyDiscount: schedule.monthlyDiscount,
+    ...(schedule.monthAssignedDiscounts
+      ? { monthAssignedDiscounts: schedule.monthAssignedDiscounts }
+      : {}),
+    collectionDiscounts: academicMonthDiscounts(payments),
+  });
+}
+
+function paymentRowsForLedger(
+  payments: ReadonlyArray<{
+    kind: "academic" | "transport";
+    amount: number;
+    months?: readonly string[];
+    _creationTime: number;
+  }>,
+) {
+  return payments.map((payment) => ({
+    kind: payment.kind,
+    amount: payment.amount,
+    ...(payment.months && payment.months.length > 0
+      ? { months: payment.months }
+      : {}),
+    createdAt: payment._creationTime,
+  }));
+}
+
+function normalizeSettlementMonths(values: string[]) {
+  if (values.length > 24) {
+    throw new Error("Too many months");
+  }
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const month = parseFeeMonth(value.trim());
+    if (!month) {
+      throw new Error("Choose a month from this student's fee statement");
+    }
+    if (seen.has(month)) {
+      continue;
+    }
+    seen.add(month);
+    unique.push(month);
+  }
+  unique.sort((left, right) => left.localeCompare(right));
+  return unique;
+}
+
+async function settlementAccount(
+  ctx: QueryCtx,
+  student: Doc<"students">,
+  kind: "academic" | "transport",
+  paidOn: string,
+) {
+  const schedule = await academicSchedule(ctx, student, paidOn);
+  const payments = await ctx.db
+    .query("feePayments")
+    .withIndex("by_student", (q) => q.eq("studentId", student._id))
+    .take(200);
+  const rows = paymentRowsForLedger(payments);
+  if (kind === "academic") {
+    const invoicePaid = await invoicePaymentsTotal(ctx, student._id);
+    return buildFeeAccount({
+      monthlyRate: schedule.monthlyRate,
+      ...(schedule.monthCharges ? { monthCharges: schedule.monthCharges } : {}),
+      monthDiscounts: academicLedgerDiscounts(schedule, payments),
+      paid: 0,
+      directedPayments: directedPaymentsForKind("academic", rows, invoicePaid),
+      fromMonth: schedule.fromMonth,
+      throughMonth: schedule.throughMonth,
+      asOfMonth: schedule.asOfMonth,
+      feeYearStart: schedule.feeYearStart,
+    });
+  }
+
+  const assignment = await ctx.db
+    .query("studentTransport")
+    .withIndex("by_student", (q) => q.eq("studentId", student._id))
+    .unique();
+  if (!assignment) {
+    throw new Error("This student is not assigned to a transport route");
+  }
+  const route = await ctx.db.get("transportRoutes", assignment.routeId);
+  const fromMonth = laterMonth(
+    monthKeyFromTimestamp(assignment._creationTime),
+    schedule.fromMonth,
+  );
+  return buildFeeAccount({
+    monthlyRate: assignment.customFee ?? route?.defaultFee ?? 0,
+    paid: 0,
+    directedPayments: directedPaymentsForKind("transport", rows),
+    fromMonth,
+    throughMonth: schedule.throughMonth,
+    asOfMonth: schedule.asOfMonth,
+    feeYearStart: schedule.feeYearStart,
+  });
+}
+
+async function prepareSettlement(
   ctx: QueryCtx,
   student: Doc<"students">,
   args: {
     kind: "academic" | "transport";
     amount: number;
     paidOn: string;
+    months: string[];
     discountAmount?: number;
     discountReason?: string;
-    discountMethod?: "equal" | "first" | "last";
   },
 ) {
+  const months = normalizeSettlementMonths(args.months);
+  const account = await settlementAccount(ctx, student, args.kind, args.paidOn);
+  const onStatement = new Set(account.months.map((month) => month.month));
+  for (const month of months) {
+    if (!onStatement.has(month)) {
+      throw new Error("Choose a month from this student's fee statement");
+    }
+  }
+  const covered =
+    months.length === 0
+      ? account.months
+      : account.months.filter((month) => months.includes(month.month));
+  const duesName =
+    months.length === 0
+      ? "the unpaid dues"
+      : "the dues of the selected months";
+
   const raw = args.discountAmount ?? 0;
   if (!Number.isFinite(raw) || raw < 0) {
     throw new Error("Discount must be zero or greater");
   }
   const discount = roundMoney(raw);
-  if (discount === 0) {
-    return null;
+  let saved: {
+    amount: number;
+    reason: string;
+    lines: { month: string; amount: number }[];
+  } | null = null;
+  if (discount > 0) {
+    if (args.kind !== "academic") {
+      throw new Error("Discounts apply to academic fee collection only");
+    }
+    if (discount > 10_000_000) {
+      throw new Error("Discount is too large");
+    }
+    const reason = args.discountReason?.trim() ?? "";
+    if (!reason) {
+      throw new Error("Enter a reason for the discount");
+    }
+    if (reason.length > 200) {
+      throw new Error("Discount reason must be 200 characters or less");
+    }
+    // The assigned monthly concession is already in each month's balance.
+    // This amount is only the extra concession typed for this payment.
+    saved = {
+      amount: discount,
+      reason,
+      lines: allocateCollectionDiscount({
+        discount,
+        months: covered,
+        duesName,
+      }),
+    };
   }
-  if (args.kind !== "academic") {
-    throw new Error("Discounts apply to academic fee collection only");
-  }
-  if (discount > 10_000_000) {
-    throw new Error("Discount is too large");
-  }
-  if (discount > roundMoney(args.amount)) {
+
+  const capacity = roundMoney(
+    balanceOfMonths(
+      account.months,
+      covered.map((month) => month.month),
+    ) - (saved?.amount ?? 0),
+  );
+  if (capacity <= 0) {
     throw new Error(
-      "Discount cannot be larger than the amount being collected",
+      months.length === 0
+        ? "There is nothing left to pay"
+        : "The selected months have nothing left to pay",
     );
   }
-  const method = args.discountMethod ?? "equal";
-  const reason = args.discountReason?.trim() ?? "";
-  if (!reason) {
-    throw new Error("Enter a reason for the discount");
+  if (roundMoney(args.amount) > capacity) {
+    throw new Error(
+      saved
+        ? "Amount is larger than the dues left after the discount"
+        : months.length === 0
+          ? "Amount is larger than the unpaid dues"
+          : "Amount is larger than the dues of the selected months",
+    );
   }
-  if (reason.length > 200) {
-    throw new Error("Discount reason must be 200 characters or less");
-  }
-  const schedule = await academicSchedule(ctx, student, args.paidOn);
-  const payments = await ctx.db
-    .query("feePayments")
-    .withIndex("by_student", (q) => q.eq("studentId", student._id))
-    .take(200);
-  let paid = await invoicePaymentsTotal(ctx, student._id);
-  for (const payment of payments) {
-    if (payment.kind === "academic") {
-      paid = roundMoney(paid + payment.amount);
-    }
-  }
-  const account = buildFeeAccount({
-    monthlyRate: schedule.monthlyRate,
-    ...(schedule.monthCharges ? { monthCharges: schedule.monthCharges } : {}),
-    monthDiscounts: academicMonthDiscounts(payments),
-    paid,
-    fromMonth: schedule.fromMonth,
-    throughMonth: schedule.throughMonth,
-    asOfMonth: schedule.asOfMonth,
-    feeYearStart: schedule.feeYearStart,
-  });
-  return {
-    amount: discount,
-    reason,
-    method,
-    lines: allocateCollectionDiscount({
-      method,
-      discount,
-      amount: roundMoney(args.amount),
-      months: account.months,
-    }),
-  };
+  return { months, discount: saved };
 }
 
 async function loadFeeStatement(
@@ -460,11 +610,17 @@ async function loadFeeStatement(
   academicPayments.sort((a, b) => b.paidOn.localeCompare(a.paidOn));
   transportPayments.sort((a, b) => b.paidOn.localeCompare(a.paidOn));
 
+  const ledgerRows = paymentRowsForLedger(payments);
   const academic = buildFeeAccount({
     monthlyRate: schedule.monthlyRate,
     ...(schedule.monthCharges ? { monthCharges: schedule.monthCharges } : {}),
-    monthDiscounts: academicMonthDiscounts(payments),
+    monthDiscounts: academicLedgerDiscounts(schedule, payments),
     paid: academicPaid,
+    directedPayments: directedPaymentsForKind(
+      "academic",
+      ledgerRows,
+      academicEarlierPayments,
+    ),
     fromMonth,
     throughMonth,
     asOfMonth,
@@ -488,6 +644,7 @@ async function loadFeeStatement(
   const transport = buildFeeAccount({
     monthlyRate: assignment ? transportMonthly : 0,
     paid: transportPaid,
+    directedPayments: directedPaymentsForKind("transport", ledgerRows),
     fromMonth: assignment ? transportFromMonth : `${feeYearStart + 1}-04`,
     throughMonth,
     asOfMonth,
@@ -504,6 +661,29 @@ async function loadFeeStatement(
     classLabel: `${classroom.name} ${classroom.section}`.trim(),
     ...(classroom.color ? { classColor: classroom.color } : {}),
     year: feeYearLabel,
+    ...(schedule.bracket
+      ? {
+          academicBracket: {
+            bracketId: schedule.bracket.id,
+            name: schedule.bracket.name,
+            kind: schedule.bracket.kind,
+            value: schedule.bracket.value,
+            reason: schedule.bracket.reason,
+            monthlyAmount: schedule.generalMonthlyDiscount,
+          },
+        }
+      : {}),
+    ...(schedule.sibling
+      ? {
+          academicSibling: {
+            kind: schedule.sibling.kind,
+            value: schedule.sibling.value,
+            reason: schedule.sibling.reason,
+            monthlyAmount: schedule.siblingMonthlyDiscount,
+            tiedForLowest: schedule.sibling.tiedForLowest,
+          },
+        }
+      : {}),
     academicEarlierPayments,
     academic,
     transportAssigned: assignment !== null,
@@ -743,7 +923,7 @@ export const recordSettlement = mutation({
     mode: v.optional(paymentModeValidator),
     discountAmount: v.optional(v.number()),
     discountReason: v.optional(v.string()),
-    discountMethod: v.optional(collectionDiscountMethodValidator),
+    months: v.array(v.string()),
   },
   returns: v.id("feePayments"),
   handler: async (ctx, args) => {
@@ -764,16 +944,7 @@ export const recordSettlement = mutation({
     if (!student || student.status !== "enrolled") {
       throw new Error("Student not found");
     }
-    if (args.kind === "transport") {
-      const assignment = await ctx.db
-        .query("studentTransport")
-        .withIndex("by_student", (q) => q.eq("studentId", args.studentId))
-        .unique();
-      if (!assignment) {
-        throw new Error("This student is not assigned to a transport route");
-      }
-    }
-    const discount = await collectionDiscountForSettlement(ctx, student, args);
+    const prepared = await prepareSettlement(ctx, student, args);
     const note = args.note?.trim();
     return await ctx.db.insert("feePayments", {
       studentId: args.studentId,
@@ -782,12 +953,12 @@ export const recordSettlement = mutation({
       paidOn: args.paidOn,
       note: note ? note.slice(0, 200) : undefined,
       mode: args.mode,
-      ...(discount
+      ...(prepared.months.length > 0 ? { months: prepared.months } : {}),
+      ...(prepared.discount
         ? {
-            discountAmount: discount.amount,
-            discountReason: discount.reason,
-            discountMethod: discount.method,
-            discountLines: discount.lines,
+            discountAmount: prepared.discount.amount,
+            discountReason: prepared.discount.reason,
+            discountLines: prepared.discount.lines,
           }
         : {}),
     });
@@ -886,13 +1057,26 @@ export const paymentInvoice = query({
     const earlierPayments = payments.filter(
       (other) => other._creationTime < payment._creationTime,
     );
+    const invoicePaid =
+      payment.kind === "academic"
+        ? await invoicePaymentsTotal(ctx, student._id)
+        : 0;
+    const earlierDirected = directedPaymentsForKind(
+      payment.kind,
+      paymentRowsForLedger(earlierPayments),
+      invoicePaid,
+    );
+    const withThisPayment = directedPaymentsForKind(
+      payment.kind,
+      paymentRowsForLedger([payment]),
+    );
     const discountsBefore =
       payment.kind === "academic"
-        ? academicMonthDiscounts(earlierPayments)
+        ? academicLedgerDiscounts(schedule, earlierPayments)
         : undefined;
     const discountsAfter =
       payment.kind === "academic"
-        ? academicMonthDiscounts([...earlierPayments, payment])
+        ? academicLedgerDiscounts(schedule, [...earlierPayments, payment])
         : undefined;
     const accountArgs = {
       monthlyRate,
@@ -905,23 +1089,28 @@ export const paymentInvoice = query({
       ...accountArgs,
       ...(discountsBefore ? { monthDiscounts: discountsBefore } : {}),
       paid: paidBefore,
+      directedPayments: earlierDirected,
       feeYearStart,
     });
     const after = buildFeeAccount({
       ...accountArgs,
       ...(discountsAfter ? { monthDiscounts: discountsAfter } : {}),
       paid: roundMoney(paidBefore + payment.amount),
+      directedPayments: [...earlierDirected, ...withThisPayment],
       feeYearStart,
     });
-    const allocation = allocatePayment({
-      monthlyRate,
-      ...(monthCharges ? { monthCharges } : {}),
-      ...(discountsAfter ? { monthDiscounts: discountsAfter } : {}),
-      paidBefore,
-      amount: payment.amount,
-      fromMonth: chargeFrom,
-      throughMonth,
-    });
+    const allocation =
+      payment.months && payment.months.length > 0
+        ? null
+        : allocatePayment({
+            monthlyRate,
+            ...(monthCharges ? { monthCharges } : {}),
+            ...(discountsAfter ? { monthDiscounts: discountsAfter } : {}),
+            paidBefore,
+            amount: payment.amount,
+            fromMonth: chargeFrom,
+            throughMonth,
+          });
 
     const fatherName = trimmed(student.guardianName);
     const fatherPhone = trimmed(student.guardianPhone);
@@ -931,14 +1120,38 @@ export const paymentInvoice = query({
     const discountByMonth = new Map(
       (payment.discountLines ?? []).map((line) => [line.month, line.amount]),
     );
-    const lines = allocation.lines.map((line) => {
-      const prior = before.months.find((month) => month.month === line.month);
-      return {
-        ...line,
-        dueBefore: prior?.balance ?? line.dueBefore,
-        discount: discountByMonth.get(line.month) ?? 0,
-      };
-    });
+    const lines = allocation
+      ? allocation.lines.map((line) => {
+          const prior = before.months.find((month) => month.month === line.month);
+          return {
+            ...line,
+            dueBefore: prior?.balance ?? line.dueBefore,
+            discount: discountByMonth.get(line.month) ?? 0,
+          };
+        })
+      : [];
+    if (!allocation && payment.months) {
+      for (const month of [...payment.months].sort((left, right) =>
+        left.localeCompare(right),
+      )) {
+        const prior = before.months.find((line) => line.month === month);
+        const next = after.months.find((line) => line.month === month);
+        const paid = roundMoney((next?.applied ?? 0) - (prior?.applied ?? 0));
+        const discount = discountByMonth.get(month) ?? 0;
+        if (paid <= 0 && discount <= 0) {
+          continue;
+        }
+        const cash = roundMoney(Math.max(0, paid));
+        lines.push({
+          month,
+          label: prior?.label ?? next?.label ?? month,
+          charge: prior?.charge ?? next?.charge ?? 0,
+          dueBefore: prior?.balance ?? 0,
+          paid: cash,
+          discount,
+        });
+      }
+    }
     for (const extra of payment.discountLines ?? []) {
       if (extra.amount <= 0 || lines.some((line) => line.month === extra.month)) {
         continue;
@@ -954,6 +1167,15 @@ export const paymentInvoice = query({
       });
     }
     lines.sort((left, right) => left.month.localeCompare(right.month));
+    const allocationUnallocated = allocation
+      ? allocation.unallocated
+      : roundMoney(
+          Math.max(
+            0,
+            payment.amount -
+              lines.reduce((sum, line) => roundMoney(sum + line.paid), 0),
+          ),
+        );
 
     return {
       paymentId: payment._id,
@@ -973,7 +1195,7 @@ export const paymentInvoice = query({
       dueAfter: after.due,
       advanceAfter: after.advance,
       lines,
-      unallocated: allocation.unallocated,
+      unallocated: allocationUnallocated,
       ...(payment.discountAmount
         ? {
             discountAmount: payment.discountAmount,

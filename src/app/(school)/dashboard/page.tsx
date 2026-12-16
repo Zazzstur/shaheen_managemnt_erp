@@ -19,6 +19,7 @@ import {
   NotebookPen,
   NotebookText,
   PencilLine,
+  BadgePercent,
   Receipt,
   School,
   UserCheck,
@@ -208,6 +209,13 @@ const GROUPS = [
         title: "Fees",
         description: "Collect academic and transport fees.",
         icon: Receipt,
+        roles: ["super_admin", "parent", "student"],
+      },
+      {
+        href: "/admin/discounts",
+        title: "Discount",
+        description: "Discount brackets for academic fees, assigned to students.",
+        icon: BadgePercent,
         roles: ["super_admin", "parent", "student"],
       },
       {

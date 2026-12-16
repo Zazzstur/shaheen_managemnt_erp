@@ -97,6 +97,7 @@ export default defineSchema({
     .index("by_admission_number", ["admissionNumber"])
     .index("by_class", ["classId"])
     .index("by_guardian", ["guardianUserId"])
+    .index("by_guardian_phone", ["guardianPhone"])
     .index("by_user", ["userId"]),
 
   attendance: defineTable({
@@ -177,6 +178,8 @@ export default defineSchema({
         }),
       ),
     ),
+    /** Months this payment may cover. When omitted, cash fills the oldest unpaid month first. */
+    months: v.optional(v.array(v.string())),
   }).index("by_student", ["studentId"]),
 
   invoiceNotice: defineTable({
@@ -408,6 +411,42 @@ export default defineSchema({
     date: v.string(),
     recordedBy: v.id("users"),
   }).index("by_date", ["date"]),
+
+  discountBrackets: defineTable({
+    name: v.string(),
+    kind: v.union(v.literal("percent"), v.literal("amount")),
+    value: v.number(),
+    reason: v.string(),
+  }).index("by_name", ["name"]),
+
+  studentDiscountBrackets: defineTable({
+    studentId: v.id("students"),
+    bracketId: v.id("discountBrackets"),
+  })
+    .index("by_student", ["studentId"])
+    .index("by_bracket", ["bracketId"]),
+
+  /**
+   * Legacy school-wide sibling concession. It is not applied. Sibling discount
+   * is 100% for the lowest monthly fee when a linked group has exactly three
+   * enrolled students.
+   */
+  siblingDiscount: defineTable({
+    kind: v.union(v.literal("percent"), v.literal("amount")),
+    value: v.number(),
+    reason: v.string(),
+  }),
+
+  siblingGroups: defineTable({
+    createdAt: v.number(),
+  }),
+
+  siblingGroupMembers: defineTable({
+    groupId: v.id("siblingGroups"),
+    studentId: v.id("students"),
+  })
+    .index("by_student", ["studentId"])
+    .index("by_group", ["groupId"]),
 
   schoolFunds: defineTable({
     amount: v.number(),

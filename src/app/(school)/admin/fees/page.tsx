@@ -20,6 +20,7 @@ import {
   shareImageFromBrowser,
 } from "@/lib/share-whatsapp";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,6 +41,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   allocateCollectionDiscount,
+  balanceOfMonths,
   feeYearLabel,
   feeYearStartYear,
   roundMoney,
@@ -94,15 +96,13 @@ const discountMethodLabel: Record<DiscountMethod, string> = {
 type CollectionDiscount = {
   amount: number;
   reason: string;
-  method: DiscountMethod;
 };
 
 function parseCollectionDiscount(args: {
-  amount: number;
   discount: string;
   reason: string;
-  method: DiscountMethod;
   months: ReadonlyArray<{ month: string; balance: number }>;
+  duesName: string;
 }): CollectionDiscount | null {
   const raw = args.discount.trim();
   if (raw === "") {
@@ -116,11 +116,6 @@ function parseCollectionDiscount(args: {
   if (discount === 0) {
     return null;
   }
-  if (discount > roundMoney(args.amount)) {
-    throw new Error(
-      "Discount cannot be larger than the amount being collected",
-    );
-  }
   const reason = args.reason.trim();
   if (!reason) {
     throw new Error("Enter a reason for the discount");
@@ -129,12 +124,11 @@ function parseCollectionDiscount(args: {
     throw new Error("Discount reason must be 200 characters or less");
   }
   allocateCollectionDiscount({
-    method: args.method,
     discount,
-    amount: roundMoney(args.amount),
     months: args.months,
+    duesName: args.duesName,
   });
-  return { amount: discount, reason, method: args.method };
+  return { amount: discount, reason };
 }
 
 type Coverage = "paid" | "partial" | "due" | "upcoming" | "advance";
@@ -174,6 +168,21 @@ type Statement = {
   classLabel: string;
   classColor?: string;
   year: string;
+  academicBracket?: {
+    bracketId: Id<"discountBrackets">;
+    name: string;
+    kind: "percent" | "amount";
+    value: number;
+    reason: string;
+    monthlyAmount: number;
+  };
+  academicSibling?: {
+    kind: "percent" | "amount";
+    value: number;
+    reason: string;
+    monthlyAmount: number;
+    tiedForLowest?: boolean;
+  };
   academicEarlierPayments: number;
   academic: Account;
   transportAssigned: boolean;
@@ -227,6 +236,7 @@ function FeePanel({
   collectLabel,
   requireMode = false,
   allowDiscount = false,
+  concessionNote = null,
   onCollect,
   onOpenInvoice,
 }: {
@@ -239,22 +249,28 @@ function FeePanel({
   collectLabel: string;
   requireMode?: boolean;
   allowDiscount?: boolean;
+  /** Assigned monthly concession, shown in the Discount column. */
+  concessionNote?: string | null;
   onCollect: (
     amount: number,
-    mode?: PaymentMode,
-    discount?: CollectionDiscount,
+    mode: PaymentMode | undefined,
+    discount: CollectionDiscount | undefined,
+    months: string[],
   ) => Promise<void>;
   onOpenInvoice?: (paymentId: Id<"feePayments">) => void;
 }) {
   const [amount, setAmount] = useState("");
   const [discount, setDiscount] = useState("");
   const [discountReason, setDiscountReason] = useState("");
-  const [discountMethod, setDiscountMethod] = useState<DiscountMethod>("equal");
   const [saving, setSaving] = useState(false);
   const [pendingAmount, setPendingAmount] = useState<number | null>(null);
   const [pendingDiscount, setPendingDiscount] =
     useState<CollectionDiscount | null>(null);
   const [mode, setMode] = useState<PaymentMode | null>(null);
+  const [selectedMonths, setSelectedMonths] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [pendingMonths, setPendingMonths] = useState<string[]>([]);
   const discountNumber = Number(discount);
   const showDiscountReason =
     allowDiscount === true &&
@@ -265,20 +281,34 @@ function FeePanel({
     (month) => month.discount > 0,
   );
 
+  function toggleMonth(month: string, checked: boolean) {
+    setSelectedMonths((current) => {
+      const next = new Set(current);
+      if (checked) {
+        next.add(month);
+      } else {
+        next.delete(month);
+      }
+      return next;
+    });
+  }
+
   async function collect(
     value: number,
-    chosen?: PaymentMode,
-    collectionDiscount?: CollectionDiscount | null,
+    chosen: PaymentMode | undefined,
+    collectionDiscount: CollectionDiscount | null,
+    months: string[],
   ) {
     setSaving(true);
     try {
-      await onCollect(value, chosen, collectionDiscount ?? undefined);
+      await onCollect(value, chosen, collectionDiscount ?? undefined, months);
       setAmount("");
       setDiscount("");
       setDiscountReason("");
-      setDiscountMethod("equal");
       setPendingAmount(null);
       setPendingDiscount(null);
+      setPendingMonths([]);
+      setSelectedMonths(new Set());
       setMode(null);
     } catch {
       // onCollect already reported the error; keep the form for a retry.
@@ -298,6 +328,9 @@ function FeePanel({
           </span>
         </CardTitle>
         <p className="text-sm text-muted-foreground">{description}</p>
+        {concessionNote ? (
+          <p className="text-sm text-muted-foreground">{concessionNote}</p>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-3 gap-3 text-sm">
@@ -332,6 +365,13 @@ function FeePanel({
             academic fees.
           </p>
         ) : null}
+        {canCollect && account.months.length > 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Tick the months this payment covers. Leave every box unticked to
+            start from the oldest unpaid month. Tick one or more months to pay
+            only those, oldest first, and leave the others pending.
+          </p>
+        ) : null}
         {account.months.length === 0 ? (
           <p className="text-sm text-muted-foreground">No months to charge.</p>
         ) : (
@@ -352,7 +392,21 @@ function FeePanel({
               <tbody>
                 {account.months.map((month) => (
                   <tr key={month.month} className="border-b last:border-0">
-                    <td className="py-2 pr-3">{month.label}</td>
+                    <td className="py-2 pr-3">
+                      <span className="inline-flex items-center gap-2">
+                        {canCollect ? (
+                          <Checkbox
+                            aria-label={`Apply payment to ${month.label}`}
+                            checked={selectedMonths.has(month.month)}
+                            disabled={saving}
+                            onCheckedChange={(checked) =>
+                              toggleMonth(month.month, checked === true)
+                            }
+                          />
+                        ) : null}
+                        {month.label}
+                      </span>
+                    </td>
                     <td className="py-2 pr-3 tabular-nums">
                       {money(month.charge)}
                     </td>
@@ -388,15 +442,27 @@ function FeePanel({
                 toast.error("Enter an amount greater than 0");
                 return;
               }
+              const months = account.months
+                .map((month) => month.month)
+                .filter((month) => selectedMonths.has(month));
+              const covered =
+                months.length === 0
+                  ? account.months
+                  : account.months.filter((month) =>
+                      selectedMonths.has(month.month),
+                    );
+              const duesName =
+                months.length === 0
+                  ? "the unpaid dues"
+                  : "the dues of the selected months";
               let collectionDiscount: CollectionDiscount | null = null;
               if (allowDiscount) {
                 try {
                   collectionDiscount = parseCollectionDiscount({
-                    amount: parsed,
                     discount,
                     reason: discountReason,
-                    method: discountMethod,
-                    months: account.months,
+                    months: covered,
+                    duesName,
                   });
                 } catch (error) {
                   toast.error(
@@ -407,13 +473,38 @@ function FeePanel({
                   return;
                 }
               }
+              const capacity = roundMoney(
+                balanceOfMonths(
+                  covered,
+                  covered.map((month) => month.month),
+                ) - (collectionDiscount?.amount ?? 0),
+              );
+              if (capacity <= 0) {
+                toast.error(
+                  months.length === 0
+                    ? "There is nothing left to pay"
+                    : "The selected months have nothing left to pay",
+                );
+                return;
+              }
+              if (roundMoney(parsed) > capacity) {
+                toast.error(
+                  collectionDiscount
+                    ? "Amount is larger than the dues left after the discount"
+                    : months.length === 0
+                      ? "Amount is larger than the unpaid dues"
+                      : "Amount is larger than the dues of the selected months",
+                );
+                return;
+              }
               if (requireMode) {
                 setMode(null);
                 setPendingAmount(parsed);
                 setPendingDiscount(collectionDiscount);
+                setPendingMonths(months);
                 return;
               }
-              await collect(parsed, undefined, collectionDiscount);
+              await collect(parsed, undefined, collectionDiscount, months);
             }}
           >
             <div className="grid flex-1 gap-3">
@@ -440,6 +531,13 @@ function FeePanel({
                       placeholder="0.00"
                       disabled={saving}
                     />
+                    <p className="text-sm text-muted-foreground">
+                      Extra concession for this payment only. Leave it empty
+                      when there is none. Applied from the oldest covered month
+                      before the amount paid. It can clear part of a month, and
+                      it cannot be more than the dues still left. The cash then
+                      continues through whatever is still owed.
+                    </p>
                   </div>
                   {showDiscountReason ? (
                     <div className="grid gap-2">
@@ -458,39 +556,6 @@ function FeePanel({
                       />
                     </div>
                   ) : null}
-                  <fieldset className="grid gap-2">
-                    <legend className="text-sm font-medium">
-                      Apply discount
-                    </legend>
-                    <div
-                      role="radiogroup"
-                      aria-label="Apply discount"
-                      className="grid gap-2"
-                    >
-                      {(
-                        [
-                          ["equal", "Equally across months"],
-                          ["first", "From the first month"],
-                          ["last", "From the last month"],
-                        ] as const
-                      ).map(([value, label]) => (
-                        <label
-                          key={value}
-                          className="flex items-center gap-2 text-sm"
-                        >
-                          <input
-                            type="radio"
-                            name={`${title}-discount-method`}
-                            value={value}
-                            checked={discountMethod === value}
-                            disabled={saving}
-                            onChange={() => setDiscountMethod(value)}
-                          />
-                          {label}
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
                 </>
               ) : null}
             </div>
@@ -506,6 +571,7 @@ function FeePanel({
               if (!open && !saving) {
                 setPendingAmount(null);
                 setPendingDiscount(null);
+                setPendingMonths([]);
                 setMode(null);
               }
             }}
@@ -514,10 +580,16 @@ function FeePanel({
               <DialogHeader>
                 <DialogTitle>Payment mode</DialogTitle>
                 <DialogDescription>
-                  How was {money(pendingAmount ?? 0)} paid? Choose one to save
-                  the payment.
+                  How was {money(pendingAmount ?? 0)} paid
+                  {pendingMonths.length > 0
+                    ? ` for ${account.months
+                        .filter((month) => pendingMonths.includes(month.month))
+                        .map((month) => month.label)
+                        .join(", ")}`
+                    : " from the oldest unpaid month"}
+                  ? Choose one to save the payment.
                   {pendingDiscount
-                    ? ` A discount of ${money(pendingDiscount.amount)} will reduce academic dues (${discountMethodLabel[pendingDiscount.method]}).`
+                    ? ` A discount of ${money(pendingDiscount.amount)} is taken from the oldest covered month before this payment.`
                     : ""}
                 </DialogDescription>
               </DialogHeader>
@@ -549,6 +621,7 @@ function FeePanel({
                   onClick={() => {
                     setPendingAmount(null);
                     setPendingDiscount(null);
+                    setPendingMonths([]);
                     setMode(null);
                   }}
                 >
@@ -559,7 +632,12 @@ function FeePanel({
                   disabled={!mode || saving || pendingAmount === null}
                   onClick={() => {
                     if (mode && pendingAmount !== null) {
-                      void collect(pendingAmount, mode, pendingDiscount);
+                      void collect(
+                        pendingAmount,
+                        mode,
+                        pendingDiscount,
+                        pendingMonths,
+                      );
                     }
                   }}
                 >
@@ -1143,6 +1221,34 @@ function FeeInvoiceDialog({
   );
 }
 
+function concessionPhrase(kind: "percent" | "amount", value: number) {
+  if (kind === "percent") {
+    return `${value}% of the monthly academic fee`;
+  }
+  return "a fixed rupee amount off the monthly academic fee";
+}
+
+function assignedConcessionNote(statement: Statement) {
+  const bracket = statement.academicBracket;
+  const sibling = statement.academicSibling;
+  const tail =
+    "An extra discount already recorded on a payment is added for the months it covers. The amount left is never below zero. The fee shown is the class monthly fee.";
+  const tie = sibling?.tiedForLowest
+    ? " Other siblings share this lowest monthly fee. This admission number is the lowest, so this student receives the 100% discount."
+    : "";
+  if (bracket && sibling) {
+    const listed = roundMoney(bracket.monthlyAmount + sibling.monthlyAmount);
+    return `${bracket.name}: ${concessionPhrase(bracket.kind, bracket.value)}. Sibling discount: ${concessionPhrase(sibling.kind, sibling.value)}. Discount on each academic month includes ${money(listed)}, the general concession and the sibling discount together and not more than the fee.${tie} ${tail}`;
+  }
+  if (bracket) {
+    return `${bracket.name}: ${concessionPhrase(bracket.kind, bracket.value)}. ${money(bracket.monthlyAmount)} is listed in Discount on each academic month. ${tail}`;
+  }
+  if (sibling) {
+    return `Sibling discount: ${concessionPhrase(sibling.kind, sibling.value)}. ${money(sibling.monthlyAmount)} is listed in Discount on each academic month, and not more than the fee.${tie} ${tail}`;
+  }
+  return null;
+}
+
 function StatementView({
   statement,
   canCollect,
@@ -1156,7 +1262,7 @@ function StatementView({
   const [invoicePaymentId, setInvoicePaymentId] =
     useState<Id<"feePayments"> | null>(null);
   const transportDescription = statement.transportAssigned
-    ? `${statement.transportRouteName ?? "Assigned route"}. Charged only from ${statement.transportFromMonth ?? "the assignment"} onward. Extra payment stays as advance and covers later months.`
+    ? `${statement.transportRouteName ?? "Assigned route"}. Charged only from ${statement.transportFromMonth ?? "the assignment"} onward. Tick the months this payment covers, or leave them unticked to start from the oldest unpaid month. Unticked months stay pending when specific months are ticked.`
     : "This student is not assigned to transport, so no transport fee is charged.";
 
   return (
@@ -1182,8 +1288,9 @@ function StatementView({
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <FeePanel
+          key={statement.studentId}
           title="Academic fee"
-          description="Charged for every month from April through March, including months before admission. A larger payment becomes advance and is used on later months."
+          description="Charged for every month from April through March, including months before admission. Tick the months this payment covers, or leave them unticked to start from the oldest unpaid month. Unticked months stay pending when specific months are ticked."
           account={statement.academic}
           earlierPayments={statement.academicEarlierPayments}
           payments={statement.academicPayments}
@@ -1191,8 +1298,9 @@ function StatementView({
           collectLabel="Collect academic fee"
           requireMode
           allowDiscount
+          concessionNote={assignedConcessionNote(statement)}
           onOpenInvoice={setInvoicePaymentId}
-          onCollect={async (amount, mode, discount) => {
+          onCollect={async (amount, mode, discount, months) => {
             if (!mode) {
               toast.error("Choose a payment mode");
               throw new Error("Payment mode is required");
@@ -1204,11 +1312,11 @@ function StatementView({
                 amount,
                 paidOn: asOf,
                 mode,
+                months,
                 ...(discount && discount.amount > 0
                   ? {
                       discountAmount: discount.amount,
                       discountReason: discount.reason,
-                      discountMethod: discount.method,
                     }
                   : {}),
               });
@@ -1229,7 +1337,7 @@ function StatementView({
           collectLabel="Collect transport fee"
           requireMode
           onOpenInvoice={setInvoicePaymentId}
-          onCollect={async (amount, mode) => {
+          onCollect={async (amount, mode, _discount, months) => {
             if (!mode) {
               toast.error("Choose a payment mode");
               throw new Error("Payment mode is required");
@@ -1241,6 +1349,7 @@ function StatementView({
                 amount,
                 paidOn: asOf,
                 mode,
+                months,
               });
               toast.success("Transport fee recorded");
               setInvoicePaymentId(paymentId);

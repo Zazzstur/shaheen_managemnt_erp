@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import { Doc, Id } from "../_generated/dataModel";
 import { MutationCtx, QueryCtx } from "../_generated/server";
+import { academicConcessionForStudent } from "./discountBracket";
+import { activeSiblingConcession } from "./siblingDiscount";
 import { studentName } from "./studentName";
 
 export const feeLineValidator = v.object({
@@ -66,22 +68,46 @@ export async function quoteStudentFee(
     }
   }
 
-  const discountValue = student.discountValue ?? 0;
+  const concession = await academicConcessionForStudent(ctx, student);
+  const discountValue = concession.discountValue ?? 0;
   if (discountValue > 0 && classSubtotal > 0) {
     const raw =
-      student.discountType === "percent"
+      concession.discountType === "percent"
         ? (classSubtotal * discountValue) / 100
         : discountValue;
     const discountAmount = Math.min(classSubtotal, raw);
-    const reason = student.discountReason?.trim();
+    const reason = concession.discountReason?.trim();
     lines.push({
       label: reason
         ? `Discount (${reason})`
-        : student.discountType === "percent"
+        : concession.discountType === "percent"
           ? `Discount (${discountValue}%)`
           : "Discount",
       amount: -discountAmount,
     });
+  }
+
+  const sibling = await activeSiblingConcession(ctx, student);
+  if (sibling && sibling.value > 0 && classSubtotal > 0) {
+    const raw =
+      sibling.kind === "percent"
+        ? (classSubtotal * sibling.value) / 100
+        : sibling.value;
+    const generalTaken = lines.reduce(
+      (sum, line) => sum + (line.amount < 0 ? -line.amount : 0),
+      0,
+    );
+    const siblingAmount = Math.min(
+      Math.max(0, classSubtotal - generalTaken),
+      Math.max(0, raw),
+    );
+    if (siblingAmount > 0) {
+      const reason = sibling.reason.trim();
+      lines.push({
+        label: reason ? `Sibling discount (${reason})` : "Sibling discount",
+        amount: -siblingAmount,
+      });
+    }
   }
 
   const assignment = await ctx.db

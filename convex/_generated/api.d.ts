@@ -32,6 +32,7 @@ import type * as lib_discountBracket from "../lib/discountBracket.js";
 import type * as lib_examMaxima from "../lib/examMaxima.js";
 import type * as lib_feeLedger from "../lib/feeLedger.js";
 import type * as lib_feeQuote from "../lib/feeQuote.js";
+import type * as lib_payroll from "../lib/payroll.js";
 import type * as lib_roles from "../lib/roles.js";
 import type * as lib_salaryHistory from "../lib/salaryHistory.js";
 import type * as lib_siblingDiscount from "../lib/siblingDiscount.js";
@@ -85,6 +86,7 @@ declare const fullApi: ApiFromModules<{
   "lib/examMaxima": typeof lib_examMaxima;
   "lib/feeLedger": typeof lib_feeLedger;
   "lib/feeQuote": typeof lib_feeQuote;
+  "lib/payroll": typeof lib_payroll;
   "lib/roles": typeof lib_roles;
   "lib/salaryHistory": typeof lib_salaryHistory;
   "lib/siblingDiscount": typeof lib_siblingDiscount;

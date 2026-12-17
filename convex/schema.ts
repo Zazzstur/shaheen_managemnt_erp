@@ -331,6 +331,23 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_month", ["month"]),
 
+  staffPayroll: defineTable({
+    userId: v.id("users"),
+    month: v.string(),
+    baseSalary: v.number(),
+    totalLeaves: v.optional(v.number()),
+    paidLeavesAllowed: v.optional(v.number()),
+    unpaidLeaves: v.optional(v.number()),
+    leaveDeduction: v.optional(v.number()),
+    advanceAdjusted: v.optional(v.number()),
+    bonus: v.optional(v.number()),
+    netPayable: v.optional(v.number()),
+    leavesEdited: v.optional(v.boolean()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_month", ["month"])
+    .index("by_user_and_month", ["userId", "month"]),
+
   staffSalaries: defineTable({
     userId: v.id("users"),
     monthlySalary: v.number(),

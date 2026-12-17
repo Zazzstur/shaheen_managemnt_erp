@@ -7,8 +7,10 @@ import {
   requireSchoolViewer,
   signsInAsStaff,
 } from "./lib/auth";
+import { isHalfDayCount, leavePay } from "./lib/payroll";
 import {
   indiaYearMonth,
+  salaryForMonth,
   salarySchedule,
   type SalaryRate,
 } from "./lib/salaryHistory";
@@ -469,9 +471,26 @@ const monthPaymentValidator = v.object({
   note: v.optional(v.string()),
 });
 
+const payStatusValidator = v.union(
+  v.literal("PENDING"),
+  v.literal("PARTIAL"),
+  v.literal("PAID"),
+);
+
 const monthSalaryValidator = v.object({
   month: v.string(),
   salary: v.number(),
+  totalLeaves: v.number(),
+  paidLeavesAllowed: v.number(),
+  unpaidLeaves: v.number(),
+  leaveDeduction: v.number(),
+  advanceAdjusted: v.number(),
+  bonus: v.number(),
+  netPayable: v.number(),
+  applied: v.number(),
+  left: v.number(),
+  status: payStatusValidator,
+  leaveKnown: v.boolean(),
 });
 
 const monthRowValidator = v.object({
@@ -482,19 +501,79 @@ const monthRowValidator = v.object({
   joiningDate: v.optional(v.string()),
   monthSalaries: v.array(monthSalaryValidator),
   paid: v.number(),
+  advance: v.number(),
   due: v.optional(v.number()),
   payments: v.array(monthPaymentValidator),
 });
 
+function monthAfter(month: string) {
+  const [year, mon] = month.split("-").map(Number);
+  const next = new Date(Date.UTC(year, mon, 1));
+  const nextMonth = String(next.getUTCMonth() + 1).padStart(2, "0");
+  return `${next.getUTCFullYear()}-${nextMonth}-01`;
+}
+
+async function absentLeavesByStaff(ctx: QueryCtx | MutationCtx, month: string) {
+  const byMonth = await absentLeavesThrough(ctx, `${month}-01`, monthAfter(month));
+  const counts = new Map<Id<"users">, number>();
+  for (const [userId, months] of byMonth) {
+    counts.set(userId, months.get(month) ?? 0);
+  }
+  return counts;
+}
+
+async function absentLeavesThrough(
+  ctx: QueryCtx | MutationCtx,
+  fromDate: string,
+  untilDate: string,
+) {
+  const rows = await ctx.db
+    .query("staffAttendance")
+    .withIndex("by_date", (q) => q.gte("date", fromDate).lt("date", untilDate))
+    .take(8000);
+  const counts = new Map<Id<"users">, Map<string, number>>();
+  for (const row of rows) {
+    if (row.status !== "absent") {
+      continue;
+    }
+    const byMonth = counts.get(row.teacherId) ?? new Map<string, number>();
+    const month = row.date.slice(0, 7);
+    byMonth.set(month, (byMonth.get(month) ?? 0) + 1);
+    counts.set(row.teacherId, byMonth);
+  }
+  return counts;
+}
+
+function requireLeaveCount(value: number, label: string) {
+  if (!isHalfDayCount(value)) {
+    throw new ConvexError(`${label} must be between 0 and 31 in steps of 0.5`);
+  }
+  return Math.round(value * 2) / 2;
+}
+
 export const ledger = query({
-  args: { asOf: v.string() },
+  args: { asOf: v.string(), month: v.string() },
   returns: v.array(monthRowValidator),
   handler: async (ctx, args) => {
     await requireSchoolViewer(ctx);
     if (!isIsoDate(args.asOf)) {
       throw new ConvexError("Date must be YYYY-MM-DD");
     }
+    if (!isSalaryMonth(args.month)) {
+      throw new ConvexError("Salary month must be YYYY-MM");
+    }
     const staff = await listStaff(ctx);
+    const joiningDates = staff
+      .map((user) => user.joiningDate)
+      .filter((date): date is string => Boolean(date))
+      .sort();
+    const fromDate =
+      joiningDates[0] && joiningDates[0] < args.asOf ? joiningDates[0] : args.asOf;
+    const absences = await absentLeavesThrough(
+      ctx,
+      fromDate,
+      monthAfter(args.asOf.slice(0, 7)),
+    );
     return await Promise.all(
       staff.map(async (user) => {
         const payments = await ctx.db
@@ -507,7 +586,7 @@ export const ledger = query({
         const paid =
           Math.round(payments.reduce((sum, payment) => sum + payment.amount, 0) * 100) / 100;
         const rates = await salaryRates(ctx, user._id);
-        const monthSalaries =
+        const scheduled =
           user.joiningDate && user.monthlySalary !== undefined
             ? salarySchedule(
                 user.joiningDate,
@@ -516,18 +595,69 @@ export const ledger = query({
                 rates.length === 0 ? user.monthlySalary : undefined,
               )
             : [];
+        const payroll = await ctx.db
+          .query("staffPayroll")
+          .withIndex("by_user", (q) => q.eq("userId", user._id))
+          .take(240);
+        const payrollByMonth = new Map(payroll.map((row) => [row.month, row]));
+        const absentByMonth = absences.get(user._id);
+        const charges = scheduled.map((row) => {
+          const stored = payrollByMonth.get(row.month);
+          const baseSalary = stored?.baseSalary ?? row.salary;
+          const totalLeaves = stored?.leavesEdited
+            ? (stored.totalLeaves ?? 0)
+            : (absentByMonth?.get(row.month) ?? 0);
+          const pay = leavePay({
+            baseSalary,
+            totalLeaves,
+            paidLeavesAllowed: stored?.paidLeavesAllowed,
+            advanceAdjusted: stored?.advanceAdjusted,
+            bonus: stored?.bonus,
+          });
+          return {
+            month: row.month,
+            salary: baseSalary,
+            ...pay,
+            leaveKnown: true,
+          };
+        });
+        let pool = Math.round(paid * 100);
+        const monthSalaries = charges.map((line) => {
+          const charge = Math.round(line.netPayable * 100);
+          const appliedCents = Math.min(charge, Math.max(0, pool));
+          pool -= appliedCents;
+          const leftCents = charge - appliedCents;
+          const status =
+            leftCents === 0 ? "PAID" : appliedCents > 0 ? "PARTIAL" : "PENDING";
+          return {
+            month: line.month,
+            salary: line.salary,
+            totalLeaves: line.totalLeaves,
+            paidLeavesAllowed: line.paidLeavesAllowed,
+            unpaidLeaves: line.unpaidLeaves,
+            leaveDeduction: line.leaveDeduction,
+            advanceAdjusted: line.advanceAdjusted,
+            bonus: line.bonus,
+            netPayable: line.netPayable,
+            applied: appliedCents / 100,
+            left: leftCents / 100,
+            status: status as "PENDING" | "PARTIAL" | "PAID",
+            leaveKnown: line.leaveKnown,
+          };
+        });
         const asOfMonth = args.asOf.slice(0, 7);
         const currentSalary =
           monthSalaries.find((row) => row.month === asOfMonth)?.salary ??
           user.monthlySalary;
         const earnedCents = monthSalaries.reduce(
-          (sum, row) => sum + Math.round(row.salary * 100),
+          (sum, row) => sum + Math.round(row.netPayable * 100),
           0,
         );
         const due =
           user.monthlySalary !== undefined && user.joiningDate
             ? Math.max(0, (earnedCents - Math.round(paid * 100)) / 100)
             : undefined;
+        const advance = monthSalaries.length === 0 ? paid : Math.max(0, pool) / 100;
         return {
           userId: user._id,
           name: displayName(user),
@@ -536,6 +666,7 @@ export const ledger = query({
           ...(user.joiningDate ? { joiningDate: user.joiningDate } : {}),
           monthSalaries,
           paid,
+          advance,
           ...(due !== undefined ? { due } : {}),
           payments: payments.map((payment) => ({
             id: payment._id,
@@ -596,6 +727,132 @@ export const recordPayment = mutation({
       ...(note ? { note } : {}),
       recordedBy: admin._id,
     });
+    return null;
+  },
+});
+
+async function payrollForMonth(
+  ctx: QueryCtx | MutationCtx,
+  userId: Id<"users">,
+  month: string,
+) {
+  const rows = await ctx.db
+    .query("staffPayroll")
+    .withIndex("by_user_and_month", (q) => q.eq("userId", userId).eq("month", month))
+    .take(1);
+  return rows[0];
+}
+
+async function writePayroll(
+  ctx: MutationCtx,
+  user: Doc<"users">,
+  month: string,
+  totalLeaves: number,
+  paidLeavesAllowed: number,
+  leavesEdited: boolean,
+) {
+  if (!user.joiningDate || user.monthlySalary === undefined) {
+    throw new ConvexError("Set a monthly salary and joining date before payroll");
+  }
+  if (user.joiningDate.slice(0, 7) > month) {
+    throw new ConvexError("This month is before the staff member joined");
+  }
+  const rates = await salaryRates(ctx, user._id);
+  const scheduled = salaryForMonth(
+    month,
+    rates,
+    rates.length === 0 ? user.monthlySalary : undefined,
+  );
+  if (scheduled === undefined) {
+    throw new ConvexError("No salary is set for this month");
+  }
+  const existing = await payrollForMonth(ctx, user._id, month);
+  const baseSalary = existing?.baseSalary ?? scheduled;
+  const pay = leavePay({
+    baseSalary,
+    totalLeaves,
+    paidLeavesAllowed,
+    advanceAdjusted: existing?.advanceAdjusted,
+    bonus: existing?.bonus,
+  });
+  const fields = {
+    userId: user._id,
+    month,
+    baseSalary,
+    totalLeaves: pay.totalLeaves,
+    paidLeavesAllowed: pay.paidLeavesAllowed,
+    unpaidLeaves: pay.unpaidLeaves,
+    leaveDeduction: pay.leaveDeduction,
+    advanceAdjusted: pay.advanceAdjusted,
+    bonus: pay.bonus,
+    netPayable: pay.netPayable,
+    ...(leavesEdited || existing?.leavesEdited ? { leavesEdited: true } : {}),
+  };
+  if (existing) {
+    await ctx.db.patch("staffPayroll", existing._id, fields);
+  } else {
+    await ctx.db.insert("staffPayroll", fields);
+  }
+  return pay;
+}
+
+export const generatePayroll = mutation({
+  args: { month: v.string() },
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx, args) => {
+    await requireSchoolAdmin(ctx);
+    if (!isSalaryMonth(args.month)) {
+      throw new ConvexError("Salary month must be YYYY-MM");
+    }
+    const staff = await listStaff(ctx);
+    const absences = await absentLeavesByStaff(ctx, args.month);
+    let updated = 0;
+    for (const user of staff) {
+      if (!user.joiningDate || user.monthlySalary === undefined) {
+        continue;
+      }
+      if (user.joiningDate.slice(0, 7) > args.month) {
+        continue;
+      }
+      const existing = await payrollForMonth(ctx, user._id, args.month);
+      const totalLeaves = existing?.leavesEdited
+        ? (existing.totalLeaves ?? 0)
+        : (absences.get(user._id) ?? 0);
+      const paidLeavesAllowed = existing?.paidLeavesAllowed ?? 1;
+      await writePayroll(
+        ctx,
+        user,
+        args.month,
+        totalLeaves,
+        paidLeavesAllowed,
+        Boolean(existing?.leavesEdited),
+      );
+      updated += 1;
+    }
+    return { updated };
+  },
+});
+
+export const adjustLeaves = mutation({
+  args: {
+    userId: v.id("users"),
+    month: v.string(),
+    totalLeaves: v.number(),
+    paidLeavesAllowed: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireSchoolAdmin(ctx);
+    if (!isSalaryMonth(args.month)) {
+      throw new ConvexError("Salary month must be YYYY-MM");
+    }
+    const totalLeaves = requireLeaveCount(args.totalLeaves, "Total leaves");
+    const paidLeavesAllowed = requireLeaveCount(
+      args.paidLeavesAllowed,
+      "Paid leaves",
+    );
+    const user = await assertStaff(ctx, args.userId);
+    await writePayroll(ctx, user, args.month, totalLeaves, paidLeavesAllowed, true);
     return null;
   },
 });

@@ -18,6 +18,7 @@ import {
   GraduationCap,
   NotebookPen,
   NotebookText,
+  Library,
   PencilLine,
   BadgePercent,
   Receipt,
@@ -154,6 +155,14 @@ const GROUPS = [
         icon: NotebookText,
         roles: ["super_admin", "teacher"],
         staffRoles: ["teacher", "class_teacher", "incharge"],
+      },
+      {
+        href: "/teachers-monthly-planner",
+        title: "Teachers monthly planner",
+        description: "Read the monthly plans other teachers have saved.",
+        icon: Library,
+        roles: ["super_admin"],
+        alsoStaffRoles: ["incharge"],
       },
       {
         href: "/assignment",

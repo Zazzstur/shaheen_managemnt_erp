@@ -10,6 +10,7 @@ import {
   canViewSchoolAdmin,
   getCurrentUser,
   isAssignableTeacher,
+  isIncharge,
   rejectObserver,
 } from "./lib/auth";
 import { slotsTaughtBy } from "./lib/timetableAssistants";
@@ -31,13 +32,25 @@ const planRowValidator = v.object({
   plan: v.string(),
 });
 
-const teacherPlanValidator = v.object({
+const teachingPlanValidator = v.object({
+  kind: v.literal("teaching"),
   classId: v.id("classes"),
   classLabel: v.string(),
   subjectId: v.id("subjects"),
   subjectName: v.string(),
   weeks: v.array(planRowValidator),
 });
+
+const inchargeDutyPlanValidator = v.object({
+  kind: v.literal("incharge_duty"),
+  classLabel: v.string(),
+  weeks: v.array(planRowValidator),
+});
+
+const teacherPlanValidator = v.union(
+  teachingPlanValidator,
+  inchargeDutyPlanValidator,
+);
 
 function classLabel(classroom: { name: string; section: string }) {
   return `${classroom.name} ${classroom.section}`.trim();
@@ -67,6 +80,17 @@ function weeksInMonth(month: string) {
     startDay = endDay + 1;
   }
   return weeks;
+}
+
+function canReviewTeacherPlans(user: Doc<"users">) {
+  return canViewSchoolAdmin(user) || isIncharge(user);
+}
+
+function weekPlans(rows: Array<{ week: number; plan: string }>) {
+  return rows
+    .filter((row) => row.week >= 1 && row.week <= 6)
+    .map((row) => ({ week: row.week, plan: row.plan }))
+    .sort((left, right) => left.week - right.week);
 }
 
 function canOpenPlanner(user: Doc<"users">) {
@@ -232,7 +256,7 @@ export const forTeacherMonth = query({
   returns: v.array(teacherPlanValidator),
   handler: async (ctx, args) => {
     const user = await requirePlannerUser(ctx);
-    if (!canViewSchoolAdmin(user)) {
+    if (!canReviewTeacherPlans(user)) {
       throw new Error("Unauthorized: insufficient role");
     }
     parseMonth(args.month);
@@ -264,14 +288,12 @@ export const forTeacherMonth = query({
         )
         .take(8);
       groups.push({
+        kind: "teaching" as const,
         classId: classroom._id,
         classLabel: classLabel(classroom),
         subjectId: subject._id,
         subjectName: subject.name,
-        weeks: rows
-          .filter((row) => row.week >= 1 && row.week <= 6)
-          .map((row) => ({ week: row.week, plan: row.plan }))
-          .sort((left, right) => left.week - right.week),
+        weeks: weekPlans(rows),
       });
     }
     groups.sort(
@@ -279,6 +301,19 @@ export const forTeacherMonth = query({
         left.classLabel.localeCompare(right.classLabel) ||
         left.subjectName.localeCompare(right.subjectName),
     );
+    const dutyRows = await ctx.db
+      .query("inchargeDutyPlans")
+      .withIndex("by_teacher_and_month", (q) =>
+        q.eq("teacherId", teacher._id).eq("month", args.month),
+      )
+      .take(8);
+    if (isIncharge(teacher) || dutyRows.length > 0) {
+      groups.push({
+        kind: "incharge_duty" as const,
+        classLabel: "Incharge duty",
+        weeks: weekPlans(dutyRows),
+      });
+    }
     return groups;
   },
 });
@@ -304,10 +339,73 @@ export const forClassMonth = query({
           .eq("month", args.month),
       )
       .take(8);
-    return rows
-      .filter((row) => row.week >= 1 && row.week <= 6)
-      .map((row) => ({ week: row.week, plan: row.plan }))
-      .sort((left, right) => left.week - right.week);
+    return weekPlans(rows);
+  },
+});
+
+export const inchargeDutyForMonth = query({
+  args: { month: v.string() },
+  returns: v.array(planRowValidator),
+  handler: async (ctx, args) => {
+    const user = await requirePlannerUser(ctx);
+    if (!isIncharge(user)) {
+      throw new Error("Unauthorized: insufficient role");
+    }
+    parseMonth(args.month);
+    const rows = await ctx.db
+      .query("inchargeDutyPlans")
+      .withIndex("by_teacher_and_month", (q) =>
+        q.eq("teacherId", user._id).eq("month", args.month),
+      )
+      .take(8);
+    return weekPlans(rows);
+  },
+});
+
+export const saveInchargeDuty = mutation({
+  args: {
+    month: v.string(),
+    week: v.number(),
+    plan: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requirePlannerUser(ctx);
+    rejectObserver(user);
+    if (!isIncharge(user)) {
+      throw new Error("Unauthorized: insufficient role");
+    }
+    if (!weeksInMonth(args.month).includes(args.week)) {
+      throw new ConvexError("That week is not in this month");
+    }
+    const plan = args.plan.trim();
+    if (plan.length > PLAN_MAX) {
+      throw new ConvexError("Keep the week plan under 2000 characters");
+    }
+    const existing = await ctx.db
+      .query("inchargeDutyPlans")
+      .withIndex("by_teacher_month_and_week", (q) =>
+        q.eq("teacherId", user._id).eq("month", args.month).eq("week", args.week),
+      )
+      .unique();
+    if (!plan) {
+      if (existing) {
+        await ctx.db.delete(existing._id);
+      }
+      return null;
+    }
+    if (existing) {
+      await ctx.db.patch(existing._id, { plan, enteredBy: user._id });
+      return null;
+    }
+    await ctx.db.insert("inchargeDutyPlans", {
+      teacherId: user._id,
+      month: args.month,
+      week: args.week,
+      plan,
+      enteredBy: user._id,
+    });
+    return null;
   },
 });
 

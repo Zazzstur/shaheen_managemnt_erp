@@ -258,6 +258,16 @@ export default defineSchema({
       "week",
     ]),
 
+  inchargeDutyPlans: defineTable({
+    teacherId: v.id("users"),
+    month: v.string(),
+    week: v.number(),
+    plan: v.string(),
+    enteredBy: v.id("users"),
+  })
+    .index("by_teacher_and_month", ["teacherId", "month"])
+    .index("by_teacher_month_and_week", ["teacherId", "month", "week"]),
+
   transportRoutes: defineTable({
     name: v.string(),
     driverName: v.string(),

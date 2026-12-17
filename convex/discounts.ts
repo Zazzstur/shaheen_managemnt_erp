@@ -23,6 +23,7 @@ const assignedStudentValidator = v.object({
   studentName: v.string(),
   admissionNumber: v.string(),
   classLabel: v.string(),
+  fatherName: v.union(v.string(), v.null()),
   assignedAt: v.number(),
 });
 
@@ -59,6 +60,12 @@ function assertReason(value: string) {
 
 function assertValue(kind: "percent" | "amount", value: number) {
   assertConcessionValue(kind, value);
+}
+
+/** Father name is the student guardianName field sibling groups already use. */
+function recordedFatherName(value: string | undefined) {
+  const text = value?.trim().replace(/\s+/g, " ");
+  return text ? text : null;
 }
 
 async function assertUniqueName(
@@ -137,6 +144,7 @@ export const list = query({
           studentName: studentName(student),
           admissionNumber: student.admissionNumber,
           classLabel: await classLabel(ctx, student.classId),
+          fatherName: recordedFatherName(student.guardianName),
           assignedAt: assignment._creationTime,
         });
       }
@@ -168,6 +176,7 @@ export const searchStudents = query({
       studentName: v.string(),
       admissionNumber: v.string(),
       classLabel: v.string(),
+      fatherName: v.union(v.string(), v.null()),
       monthlyAcademicFee: v.number(),
       bracketName: v.optional(v.string()),
     }),
@@ -209,6 +218,7 @@ export const searchStudents = query({
         studentName: name,
         admissionNumber: student.admissionNumber,
         classLabel: `${classroom.name} ${classroom.section}`.trim(),
+        fatherName: recordedFatherName(student.guardianName),
         monthlyAcademicFee: grossMonthlyAcademicFee(classroom),
         ...(bracket ? { bracketName: bracket.name } : {}),
       });

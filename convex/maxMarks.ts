@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx, mutation, query } from "./_generated/server";
 import { MARK_CAP, resolveTermMaxima } from "./lib/examMaxima";
-import { rejectObserver, requireRoles } from "./lib/auth";
+import { requireSuperAdmin } from "./lib/auth";
 
 const CLASS_LIMIT = 40;
 const GROUP_SCAN = 100;
@@ -92,8 +92,8 @@ function storeTerm(
   };
 }
 
-async function requireExamStaff(ctx: QueryCtx | MutationCtx) {
-  return await requireRoles(ctx, ["super_admin", "teacher"]);
+async function requireMaxMarksAdmin(ctx: QueryCtx | MutationCtx) {
+  return await requireSuperAdmin(ctx);
 }
 
 async function subjectsTaughtIn(
@@ -162,7 +162,7 @@ export const list = query({
     }),
   ),
   handler: async (ctx) => {
-    await requireExamStaff(ctx);
+    await requireMaxMarksAdmin(ctx);
     const groups = await ctx.db.query("maxMarkGroups").take(GROUP_SCAN);
     groups.sort((left, right) => left._creationTime - right._creationTime);
     const rows = [];
@@ -216,7 +216,7 @@ export const subjectsForClasses = query({
     }),
   ),
   handler: async (ctx, args) => {
-    await requireExamStaff(ctx);
+    await requireMaxMarksAdmin(ctx);
     if (args.classIds.length === 0 || args.classIds.length > CLASS_LIMIT) {
       throw new ConvexError("Select between 1 and 40 classes");
     }
@@ -289,8 +289,7 @@ export const create = mutation({
   },
   returns: v.id("maxMarkGroups"),
   handler: async (ctx, args) => {
-    const user = await requireExamStaff(ctx);
-    rejectObserver(user);
+    await requireMaxMarksAdmin(ctx);
     if (args.classIds.length === 0) {
       throw new ConvexError("Select at least one class");
     }
@@ -365,8 +364,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireExamStaff(ctx);
-    rejectObserver(user);
+    await requireMaxMarksAdmin(ctx);
     const group = await ctx.db.get("maxMarkGroups", args.groupId);
     if (!group) {
       throw new ConvexError("Group not found");
@@ -404,8 +402,7 @@ export const remove = mutation({
   args: { groupId: v.id("maxMarkGroups") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireExamStaff(ctx);
-    rejectObserver(user);
+    await requireMaxMarksAdmin(ctx);
     const group = await ctx.db.get("maxMarkGroups", args.groupId);
     if (!group) {
       throw new ConvexError("Group not found");

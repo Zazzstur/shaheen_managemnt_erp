@@ -315,14 +315,14 @@ function MaxMarksScreen() {
   if (me === undefined) {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
-  if (me === null || (me.role !== "teacher" && me.role !== "super_admin")) {
+  if (me === null || me.role !== "super_admin") {
     return (
       <p className="text-sm text-muted-foreground">
-        Only staff can set max marks.
+        Max marks is for the office.
       </p>
     );
   }
-  return <MaxMarksEditor canEdit={me.staffRole !== "observer"} />;
+  return <MaxMarksEditor canEdit />;
 }
 
 function MaxMarksEditor({ canEdit }: { canEdit: boolean }) {

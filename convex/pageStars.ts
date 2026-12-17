@@ -41,12 +41,17 @@ const STAR_RULES: readonly StarRule[] = [
     staffRoles: ["teacher", "class_teacher", "incharge"],
   },
   {
+    path: "/teachers-monthly-planner",
+    roles: ["super_admin"],
+    alsoStaffRoles: ["incharge"],
+  },
+  {
     path: "/assignment",
     roles: ["super_admin", "teacher"],
     staffRoles: ["incharge"],
   },
   { path: "/report-cards", roles: ["super_admin", "teacher"] },
-  { path: "/max-marks", roles: ["super_admin", "teacher"] },
+  { path: "/max-marks", roles: ["super_admin"] },
   { path: "/exam-schedule", roles: ["super_admin"] },
   { path: "/monthly-tests", roles: ["super_admin", "teacher"] },
   { path: "/transport", roles: ["super_admin"] },
@@ -116,6 +121,13 @@ function canOpen(
   role: string,
   staffRole: string | undefined,
 ) {
+  if (rule.path === "/max-marks") {
+    return (
+      role === "super_admin" &&
+      staffRole !== "data_entry" &&
+      staffRole !== "observer"
+    );
+  }
   if (staffRole === "data_entry" && isOfficePath(rule.path)) {
     return false;
   }

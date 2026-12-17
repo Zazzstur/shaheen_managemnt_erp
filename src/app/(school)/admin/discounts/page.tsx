@@ -28,14 +28,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 
 type Kind = "percent" | "amount";
 
@@ -54,6 +46,10 @@ function bracketSummary(kind: Kind, value: number) {
     return `${value}% of the monthly academic fee`;
   }
   return `${money(value)} off the monthly academic fee`;
+}
+
+function fatherLabel(name: string | null) {
+  return name ? `Father ${name}` : "Father name not recorded";
 }
 
 function parseValue(kind: Kind, raw: string) {
@@ -356,6 +352,7 @@ function BracketCard({
       studentName: string;
       admissionNumber: string;
       classLabel: string;
+      fatherName: string | null;
       assignedAt: number;
     }>;
   };
@@ -463,10 +460,11 @@ function BracketCard({
                     key={hit.studentId}
                     className="flex flex-wrap items-center justify-between gap-2 text-sm"
                   >
-                    <span>
+                    <span className="min-w-0 flex-1 leading-5 break-words">
                       {hit.studentName}{" "}
                       <span className="text-muted-foreground">
-                        {hit.admissionNumber} · {hit.classLabel} · monthly fee{" "}
+                        {hit.admissionNumber} · {hit.classLabel} ·{" "}
+                        {fatherLabel(hit.fatherName)} · monthly fee{" "}
                         {money(hit.monthlyAcademicFee)}
                         {hit.bracketName
                           ? ` · currently ${hit.bracketName}`
@@ -476,6 +474,7 @@ function BracketCard({
                     <Button
                       type="button"
                       size="sm"
+                      className="shrink-0"
                       disabled={busy}
                       onClick={() => void onAssign(hit.studentId)}
                     >
@@ -493,40 +492,34 @@ function BracketCard({
             No students are on this bracket.
           </p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Student</TableHead>
-                <TableHead>Admission no.</TableHead>
-                <TableHead>Class</TableHead>
-                {canEdit ? <TableHead /> : null}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleAssigned.map((student) => (
-                <TableRow key={student.studentId}>
-                  <TableCell className="font-medium">
-                    {student.studentName}
-                  </TableCell>
-                  <TableCell>{student.admissionNumber}</TableCell>
-                  <TableCell>{student.classLabel}</TableCell>
-                  {canEdit ? (
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void onUnassign(student.studentId)}
-                      >
-                        Remove
-                      </Button>
-                    </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ul className="space-y-2">
+            {visibleAssigned.map((student) => (
+              <li
+                key={student.studentId}
+                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
+                <span className="min-w-0 flex-1 leading-5 break-words">
+                  {student.studentName}{" "}
+                  <span className="text-muted-foreground">
+                    {student.admissionNumber} · {student.classLabel} ·{" "}
+                    {fatherLabel(student.fatherName)}
+                  </span>
+                </span>
+                {canEdit ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={busy}
+                    onClick={() => void onUnassign(student.studentId)}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
         )}
 
         {hasMoreAssigned ? (

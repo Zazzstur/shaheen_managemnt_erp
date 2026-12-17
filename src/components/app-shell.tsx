@@ -27,6 +27,7 @@ import {
   HandHelping,
   IdCard,
   LayoutDashboard,
+  Library,
   LogOut,
   Menu,
   NotebookPen,
@@ -141,6 +142,13 @@ const NAV_GROUPS = [
         icon: NotebookText,
         roles: ["super_admin", "teacher"],
         staffRoles: ["teacher", "class_teacher", "incharge"],
+      },
+      {
+        href: "/teachers-monthly-planner",
+        label: "Teachers monthly planner",
+        icon: Library,
+        roles: ["super_admin"],
+        alsoStaffRoles: ["incharge"],
       },
       {
         href: "/assignment",
@@ -272,7 +280,7 @@ const EXAM_LINKS = [
     href: "/max-marks",
     label: "Max marks",
     icon: Scale,
-    roles: ["super_admin", "teacher"],
+    roles: ["super_admin"],
   },
   {
     href: "/exam-schedule",

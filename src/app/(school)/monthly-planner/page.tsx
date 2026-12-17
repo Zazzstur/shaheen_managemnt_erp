@@ -6,8 +6,9 @@ import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
 import { canViewSchoolAdmin } from "@/lib/access";
-import { PersonField } from "@/components/person-field";
+import { TeacherPlansBrowser } from "@/components/teacher-plans-browser";
 import { mutationResult } from "@/lib/result";
+import { currentMonth, PLAN_MAX, weeksOfMonth } from "@/lib/planner-month";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,69 +26,6 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select";
-
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-const PLAN_MAX = 2000;
-const WEEK_NAMES = [
-  "First week",
-  "Second week",
-  "Third week",
-  "Fourth week",
-  "Fifth week",
-  "Sixth week",
-] as const;
-const MONTH_SHORT = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-function currentMonth() {
-  const ist = new Date(Date.now() + IST_OFFSET_MS);
-  const month = String(ist.getUTCMonth() + 1).padStart(2, "0");
-  return `${ist.getUTCFullYear()}-${month}`;
-}
-
-function weeksOfMonth(monthKey: string) {
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
-  if (!match) {
-    return [];
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (year < 2000 || year > 2100) {
-    return [];
-  }
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const monthName = MONTH_SHORT[month - 1] ?? "";
-  const weeks = [];
-  let startDay = 1;
-  while (startDay <= lastDay && weeks.length < WEEK_NAMES.length) {
-    const weekday = new Date(Date.UTC(year, month - 1, startDay)).getUTCDay();
-    const daysUntilSunday = weekday === 0 ? 0 : 7 - weekday;
-    const endDay = Math.min(startDay + daysUntilSunday, lastDay);
-    const range =
-      startDay === endDay
-        ? `${startDay} ${monthName} ${year}`
-        : `${startDay} ${monthName} – ${endDay} ${monthName} ${year}`;
-    weeks.push({
-      week: weeks.length + 1,
-      name: WEEK_NAMES[weeks.length],
-      range,
-    });
-    startDay = endDay + 1;
-  }
-  return weeks;
-}
 
 function canUsePlanner(user: { role: string; staffRole?: string }) {
   if (canViewSchoolAdmin(user)) {
@@ -122,64 +60,121 @@ export default function MonthlyPlannerPage() {
     );
   }
   if (canViewSchoolAdmin(me)) {
-    return <AdminMonthlyPlanner />;
+    return (
+      <TeacherPlansBrowser
+        title="Monthly planner"
+        description="Search for a teacher and choose a month to see their teaching plan. Incharge duty is listed on its own, not as a class."
+      />
+    );
   }
   return <TeacherMonthlyPlanner />;
 }
 
-function AdminMonthlyPlanner() {
-  const teachers = useQuery(api.timetables.listTimetableTeachers, {});
-  const [teacherId, setTeacherId] = useState<Id<"users"> | "">("");
-  const [month, setMonth] = useState(currentMonth);
-  const weeks = useMemo(() => weeksOfMonth(month), [month]);
-  const plans = useQuery(
-    api.monthlyPlanner.forTeacherMonth,
-    teacherId && month ? { teacherId, month } : "skip",
-  );
-  const selected = (teachers ?? []).find((teacher) => teacher._id === teacherId);
+function TeacherMonthlyPlanner() {
+  const me = useQuery(api.users.me);
+  const [mode, setMode] = useState<"classes" | "duty">("classes");
 
-  if (teachers === undefined) {
+  if (me === undefined) {
     return <p className="text-sm text-muted-foreground">Loading planner…</p>;
   }
+  if (me === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Signed in, but no user profile was found.
+      </p>
+    );
+  }
+  if (!canUsePlanner(me)) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Monthly planner is for teachers, class teachers, incharges, and data
+        entry.
+      </p>
+    );
+  }
+
+  const incharge = me.staffRole === "incharge";
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Monthly planner</h1>
         <p className="text-sm text-muted-foreground">
-          Search for a teacher and choose a month to see their plan for every
-          class.
+          {incharge
+            ? "Switch between the classes you teach and your incharge duty, then write each week. The boxes accept Hindi and Urdu."
+            : "Choose a class, a subject, and a month, then write what you will teach each week. The boxes accept Hindi and Urdu."}
         </p>
       </div>
+      {incharge ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Planner">
+          <Button
+            type="button"
+            variant={mode === "classes" ? "default" : "outline"}
+            aria-pressed={mode === "classes"}
+            onClick={() => setMode("classes")}
+          >
+            Classes I teach
+          </Button>
+          <Button
+            type="button"
+            variant={mode === "duty" ? "default" : "outline"}
+            aria-pressed={mode === "duty"}
+            onClick={() => setMode("duty")}
+          >
+            Incharge duty
+          </Button>
+        </div>
+      ) : null}
+      {incharge && mode === "duty" ? <InchargeDutyEditor /> : <ClassSubjectPlanner />}
+    </div>
+  );
+}
+
+function InchargeDutyEditor() {
+  const [month, setMonth] = useState(currentMonth);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [loadedKey, setLoadedKey] = useState("");
+  const [savingWeek, setSavingWeek] = useState<number | null>(null);
+  const save = useMutation(api.monthlyPlanner.saveInchargeDuty);
+  const weeks = useMemo(() => weeksOfMonth(month), [month]);
+  const plans = useQuery(
+    api.monthlyPlanner.inchargeDutyForMonth,
+    month ? { month } : "skip",
+  );
+  const selectionKey = month;
+
+  useEffect(() => {
+    if (!selectionKey || plans === undefined || loadedKey === selectionKey) {
+      return;
+    }
+    const next: Record<number, string> = {};
+    for (const row of plans) {
+      next[row.week] = row.plan;
+    }
+    setDrafts(next);
+    setLoadedKey(selectionKey);
+  }, [plans, selectionKey, loadedKey]);
+
+  const savedPlan = (week: number) =>
+    plans?.find((row) => row.week === week)?.plan ?? "";
+  const ready = weeks.length > 0 && loadedKey === selectionKey;
+
+  return (
+    <>
       <Card>
         <CardHeader>
-          <CardTitle>Teacher and month</CardTitle>
+          <CardTitle>Incharge duty</CardTitle>
           <CardDescription>
+            This plan is for incharge work. It is not tied to a class or subject.
             The first week starts on the 1st. Each week ends on Sunday, and the
             last week ends on the last day of the month.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="planner-teacher">Teacher</Label>
-            <PersonField
-              people={teachers.map((teacher) => ({
-                id: teacher._id,
-                label: teacher.name,
-                searchText: teacher.name,
-              }))}
-              selectedId={teacherId || undefined}
-              selectedLabel={selected?.name}
-              placeholder="Search teachers"
-              searchPlaceholder="Search teachers"
-              listLabel="Teachers"
-              onSelect={(id) => setTeacherId(id as Id<"users">)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="planner-admin-month">Month</Label>
+            <Label htmlFor="planner-duty-month">Month</Label>
             <Input
-              id="planner-admin-month"
+              id="planner-duty-month"
               type="month"
               min="2000-01"
               max="2100-12"
@@ -189,61 +184,85 @@ function AdminMonthlyPlanner() {
           </div>
         </CardContent>
       </Card>
-      {!teacherId ? (
-        <p className="text-sm text-muted-foreground">
-          Search for a teacher to see their monthly plan.
-        </p>
-      ) : weeks.length === 0 ? (
+      {weeks.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           Choose a month to see its weeks.
         </p>
-      ) : plans === undefined ? (
+      ) : !ready || plans === undefined ? (
         <p className="text-sm text-muted-foreground">Loading this month…</p>
-      ) : plans.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          This teacher has no classes on the timetable.
-        </p>
       ) : (
         <div className="space-y-4">
-          {plans.map((group) => (
-            <Card key={`${group.classId}:${group.subjectId}`}>
-              <CardHeader>
-                <CardTitle>{group.classLabel}</CardTitle>
-                <CardDescription>{group.subjectName}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {weeks.map((week) => {
-                  const plan =
-                    group.weeks.find((row) => row.week === week.week)?.plan ??
-                    "";
-                  return (
-                    <div key={week.week} className="space-y-1">
-                      <p className="font-medium">{week.name}</p>
-                      <p className="text-sm text-muted-foreground">{week.range}</p>
-                      <p
-                        dir="auto"
-                        lang="und"
-                        className={
-                          plan
-                            ? "script-text text-sm whitespace-pre-wrap"
-                            : "text-sm text-muted-foreground"
-                        }
-                      >
-                        {plan || "No plan entered."}
-                      </p>
-                    </div>
-                  );
-                })}
-              </CardContent>
-            </Card>
-          ))}
+          {weeks.map((week) => {
+            const draft = drafts[week.week] ?? "";
+            const unchanged = draft.trim() === savedPlan(week.week);
+            return (
+              <Card key={week.week}>
+                <CardHeader>
+                  <CardTitle>{week.name}</CardTitle>
+                  <CardDescription>{week.range}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <Label htmlFor={`duty-week-${week.week}`} className="sr-only">
+                    {week.name} plan
+                  </Label>
+                  <Textarea
+                    id={`duty-week-${week.week}`}
+                    value={draft}
+                    dir="auto"
+                    lang="und"
+                    maxLength={PLAN_MAX}
+                    placeholder="What will you do this week?"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="script-text min-h-28 leading-[2]"
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setDrafts((current) => ({
+                        ...current,
+                        [week.week]: value,
+                      }));
+                    }}
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingWeek === week.week || unchanged}
+                      onClick={() => {
+                        setSavingWeek(week.week);
+                        void save({
+                          month,
+                          week: week.week,
+                          plan: draft,
+                        })
+                          .then(() => {
+                            toast.success(`${week.name} saved`);
+                          })
+                          .catch((error: unknown) => {
+                            toast.error(mutationResult(error).message);
+                          })
+                          .finally(() => {
+                            setSavingWeek((current) =>
+                              current === week.week ? null : current,
+                            );
+                          });
+                      }}
+                    >
+                      {savingWeek === week.week ? "Saving…" : "Save"}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
-function TeacherMonthlyPlanner() {
+function ClassSubjectPlanner() {
   const me = useQuery(api.users.me);
   const allowed = me ? canUsePlanner(me) : false;
   const readOnly = me?.staffRole === "observer";
@@ -285,21 +304,6 @@ function TeacherMonthlyPlanner() {
   if (me === undefined || (allowed && classes === undefined)) {
     return <p className="text-sm text-muted-foreground">Loading planner…</p>;
   }
-  if (me === null) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Signed in, but no user profile was found.
-      </p>
-    );
-  }
-  if (!allowed) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Monthly planner is for teachers, class teachers, incharges, and data
-        entry.
-      </p>
-    );
-  }
   if (classes === undefined) {
     return <p className="text-sm text-muted-foreground">Loading planner…</p>;
   }
@@ -312,14 +316,7 @@ function TeacherMonthlyPlanner() {
   const ownSubjectsOnly = Boolean(me && !canViewSchoolAdmin(me));
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Monthly planner</h1>
-        <p className="text-sm text-muted-foreground">
-          Choose a class, a subject, and a month, then write what you will teach
-          each week. The boxes accept Hindi and Urdu.
-        </p>
-      </div>
+    <>
       <Card>
         <CardHeader>
           <CardTitle>Class, subject, and month</CardTitle>
@@ -512,6 +509,6 @@ function TeacherMonthlyPlanner() {
           })}
         </div>
       )}
-    </div>
+    </>
   );
 }

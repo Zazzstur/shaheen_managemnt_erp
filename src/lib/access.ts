@@ -12,6 +12,14 @@ export function canViewSchoolAdmin(user: {
   return isSchoolAdmin(user) || user.staffRole === "observer";
 }
 
+/** Read-only plans of other teachers. Incharges and the office, not class teachers. */
+export function canOpenTeachersMonthlyPlanner(user: {
+  role: string;
+  staffRole?: string;
+}): boolean {
+  return canViewSchoolAdmin(user) || user.staffRole === "incharge";
+}
+
 const OFFICE_PREFIXES = [
   "/transport",
   "/fuel",
@@ -30,6 +38,10 @@ export function isOfficePath(pathname: string) {
   );
 }
 
+function isStrictSuperAdminPath(href: string | undefined) {
+  return href === "/max-marks";
+}
+
 export function canOpenNavItem(
   item: {
     href?: string;
@@ -40,6 +52,15 @@ export function canOpenNavItem(
   role: string,
   staffRole?: string,
 ) {
+  // Data entry is passed in as super_admin, and observers see every
+  // super-admin link. Max marks stays on the real super_admin role only.
+  if (isStrictSuperAdminPath(item.href)) {
+    return (
+      role === "super_admin" &&
+      staffRole !== "data_entry" &&
+      staffRole !== "observer"
+    );
+  }
   if (
     staffRole === "data_entry" &&
     item.href !== undefined &&

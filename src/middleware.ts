@@ -20,6 +20,7 @@ const isProtectedRoute = createRouteMatcher([
   "/monthly-tests(.*)",
   "/homework(.*)",
   "/monthly-planner(.*)",
+  "/teachers-monthly-planner(.*)",
   "/classwork(.*)",
   "/assignment(.*)",
   "/stock(.*)",

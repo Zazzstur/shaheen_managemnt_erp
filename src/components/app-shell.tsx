@@ -22,6 +22,7 @@ import {
   ClipboardList,
   ContactRound,
   FileText,
+  Flag,
   Fuel,
   GraduationCap,
   HandHelping,
@@ -58,6 +59,21 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { canOpenNavItem, isOfficePath } from "@/lib/access";
 import { cn } from "@/lib/utils";
+
+const CASH_FLOW_LINKS = [
+  {
+    href: "/cash-flow",
+    label: "Cash flow",
+    icon: Landmark,
+    roles: ["super_admin"],
+  },
+  {
+    href: "/weekly",
+    label: "Weekly",
+    icon: CalendarRange,
+    roles: ["super_admin"],
+  },
+] as const;
 
 const NAV_GROUPS = [
   {
@@ -211,12 +227,7 @@ const NAV_GROUPS = [
         icon: Wallet,
         roles: ["super_admin"],
       },
-      {
-        href: "/cash-flow",
-        label: "Cash flow",
-        icon: Landmark,
-        roles: ["super_admin"],
-      },
+      ...CASH_FLOW_LINKS,
     ],
   },
 ] as const;
@@ -225,6 +236,12 @@ const SUPER_ADMIN_NAV_GROUPS = [
   {
     label: "",
     items: [
+      {
+        href: "/dashboard",
+        label: "Dashboard",
+        icon: LayoutDashboard,
+        roles: ["super_admin"],
+      },
       {
         href: "/students",
         label: "Student details",
@@ -237,10 +254,11 @@ const SUPER_ADMIN_NAV_GROUPS = [
         icon: Users,
         roles: ["super_admin"],
       },
+      ...CASH_FLOW_LINKS,
       {
-        href: "/cash-flow",
-        label: "Cash flow",
-        icon: Landmark,
+        href: "/appeals",
+        label: "Appeals",
+        icon: Flag,
         roles: ["super_admin"],
       },
     ],

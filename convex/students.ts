@@ -165,6 +165,23 @@ function parseDateOfBirth(value: string) {
   return isIsoDate(iso) ? iso : null;
 }
 
+function ageInYears(dateOfBirth: string | undefined, asOf: string) {
+  const dob = dateOfBirth ? parseDateOfBirth(dateOfBirth) : null;
+  if (!dob || !isIsoDate(asOf)) {
+    return null;
+  }
+  const [year, month, day] = dob.split("-").map(Number);
+  const [asOfYear, asOfMonth, asOfDay] = asOf.split("-").map(Number);
+  let age = asOfYear - year;
+  if (asOfMonth < month || (asOfMonth === month && asOfDay < day)) {
+    age -= 1;
+  }
+  if (age < 0 || age > 120) {
+    return null;
+  }
+  return age;
+}
+
 function digitsFromCell(value: string) {
   const trimmed = value.trim();
   if (/e\+/i.test(trimmed)) {
@@ -972,6 +989,7 @@ const directoryRowValidator = v.object({
   studentId: v.id("students"),
   admissionNumber: v.string(),
   studentName: v.string(),
+  ageYears: v.union(v.number(), v.null()),
   classId: v.id("classes"),
   classLabel: v.string(),
   status: studentStatusValidator,
@@ -1160,6 +1178,7 @@ export const directory = query({
         studentId: student._id,
         admissionNumber: student.admissionNumber,
         studentName: studentName(student),
+        ageYears: ageInYears(student.dateOfBirth, args.asOf),
         classId: student.classId,
         classLabel: classroom
           ? `${classroom.name} ${classroom.section}`.trim()
@@ -1194,6 +1213,7 @@ export const directory = query({
 const teacherDirectoryRowValidator = v.object({
   studentId: v.id("students"),
   studentName: v.string(),
+  ageYears: v.union(v.number(), v.null()),
   guardianName: v.optional(v.string()),
   guardianPhone: v.optional(v.string()),
   attendanceMarked: v.number(),
@@ -1231,6 +1251,10 @@ export const teacherDirectory = query({
       rows.push({
         studentId: student._id,
         studentName: studentName(student),
+        ageYears: ageInYears(
+          student.dateOfBirth,
+          new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+        ),
         guardianName: student.guardianName,
         guardianPhone: student.guardianPhone,
         attendanceMarked,

@@ -7,7 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
-import { canViewSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin, isOfficeAccount } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import {
@@ -82,7 +82,7 @@ export default function DiscountsPage() {
     allowed ? {} : "skip",
   );
   const createBracket = useMutation(api.discounts.create);
-  const canEdit = me?.role === "super_admin";
+  const canEdit = me ? isOfficeAccount(me) : false;
   const [mode, setMode] = useState<"general" | "sibling">("general");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -330,6 +330,7 @@ export default function DiscountsPage() {
               key={bracket.id}
               bracket={bracket}
               canEdit={canEdit}
+              appealMode={me?.role === "admin"}
             />
           ))
         : null}
@@ -340,6 +341,7 @@ export default function DiscountsPage() {
 function BracketCard({
   bracket,
   canEdit,
+  appealMode,
 }: {
   bracket: {
     id: Id<"discountBrackets">;
@@ -354,9 +356,11 @@ function BracketCard({
       classLabel: string;
       fatherName: string | null;
       assignedAt: number;
+      pending?: boolean;
     }>;
   };
   canEdit: boolean;
+  appealMode: boolean;
 }) {
   const assign = useMutation(api.discounts.assign);
   const unassign = useMutation(api.discounts.unassign);
@@ -386,7 +390,11 @@ function BracketCard({
     setBusy(true);
     try {
       await assign({ bracketId: bracket.id, studentId });
-      toast.success("Student assigned to this bracket");
+      toast.success(
+        appealMode
+          ? "Appeal sent to the super admin"
+          : "Student assigned to this bracket",
+      );
       setTerm("");
     } catch (error) {
       toast.error(mutationResult(error).message);
@@ -475,10 +483,16 @@ function BracketCard({
                       type="button"
                       size="sm"
                       className="shrink-0"
-                      disabled={busy}
+                      disabled={busy || hit.pendingBracketId === bracket.id}
                       onClick={() => void onAssign(hit.studentId)}
                     >
-                      {hit.bracketName ? "Move here" : "Assign"}
+                      {hit.pendingBracketId === bracket.id
+                        ? "Pending"
+                        : appealMode
+                          ? "Appeal"
+                          : hit.bracketName
+                            ? "Move here"
+                            : "Assign"}
                     </Button>
                   </li>
                 ))}
@@ -503,9 +517,10 @@ function BracketCard({
                   <span className="text-muted-foreground">
                     {student.admissionNumber} · {student.classLabel} ·{" "}
                     {fatherLabel(student.fatherName)}
+                    {student.pending ? " · pending" : ""}
                   </span>
                 </span>
-                {canEdit ? (
+                {canEdit && !student.pending ? (
                   <Button
                     type="button"
                     variant="outline"

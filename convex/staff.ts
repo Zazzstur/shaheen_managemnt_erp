@@ -14,6 +14,7 @@ import {
   salarySchedule,
   type SalaryRate,
 } from "./lib/salaryHistory";
+import { clearPendingStaffAppeal, raiseAppeal, rupees } from "./lib/appeals";
 import { isOfficeRole } from "./lib/roles";
 import { staffRoleValidator, userStatusValidator } from "./lib/validators";
 
@@ -169,6 +170,19 @@ async function saveEmployment(
   await ctx.db.patch("users", user._id, employment);
 }
 
+export async function applyStaffEmployment(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  monthlySalary: number,
+  joiningDate: string,
+) {
+  const user = await ctx.db.get("users", userId);
+  if (!user) {
+    throw new ConvexError("Staff member not found");
+  }
+  await saveEmployment(ctx, user, monthlySalary, joiningDate);
+}
+
 async function listStaff(ctx: QueryCtx | MutationCtx) {
   const teachers = await ctx.db
     .query("users")
@@ -220,12 +234,36 @@ export const setEmployment = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireSchoolAdmin(ctx);
+    const actor = await requireSchoolAdmin(ctx);
     const target = await ctx.db.get("users", args.userId);
     if (!target || (target.role !== "teacher" && !isOfficeRole(target.role))) {
       throw new ConvexError("Staff member not found");
     }
-    await saveEmployment(ctx, target, args.monthlySalary, args.joiningDate);
+    const employment = parseEmployment(args.monthlySalary, args.joiningDate);
+    if (actor.role === "admin" && target.monthlySalary !== employment.monthlySalary) {
+      const next = rupees(employment.monthlySalary);
+      const summary =
+        target.monthlySalary === undefined
+          ? `${displayName(target)}'s monthly salary set to ${next}.`
+          : `${displayName(target)}'s monthly salary changed from ${rupees(target.monthlySalary)} to ${next}.`;
+      await clearPendingStaffAppeal(ctx, target._id, "salary");
+      await raiseAppeal(ctx, {
+        kind: "salary",
+        status: "pending",
+        summary,
+        raisedBy: actor._id,
+        staffUserId: target._id,
+        proposedSalary: employment.monthlySalary,
+        proposedJoiningDate: employment.joiningDate,
+      });
+      return null;
+    }
+    await saveEmployment(
+      ctx,
+      target,
+      employment.monthlySalary,
+      employment.joiningDate,
+    );
     return null;
   },
 });
@@ -394,12 +432,34 @@ export const updateProfile = mutation({
       ...(superAdmin && args.status ? { status: args.status } : {}),
     });
     if (hasSalary && args.joiningDate) {
-      await saveEmployment(
-        ctx,
-        target,
+      const employment = parseEmployment(
         args.monthlySalary as number,
         args.joiningDate,
       );
+      if (admin.role === "admin" && target.monthlySalary !== employment.monthlySalary) {
+        const next = rupees(employment.monthlySalary);
+        const summary =
+          target.monthlySalary === undefined
+            ? `${displayName(target)}'s monthly salary set to ${next}.`
+            : `${displayName(target)}'s monthly salary changed from ${rupees(target.monthlySalary)} to ${next}.`;
+        await clearPendingStaffAppeal(ctx, target._id, "salary");
+        await raiseAppeal(ctx, {
+          kind: "salary",
+          status: "pending",
+          summary,
+          raisedBy: admin._id,
+          staffUserId: target._id,
+          proposedSalary: employment.monthlySalary,
+          proposedJoiningDate: employment.joiningDate,
+        });
+      } else {
+        await saveEmployment(
+          ctx,
+          target,
+          employment.monthlySalary,
+          employment.joiningDate,
+        );
+      }
     }
     let current = await ctx.db.get("users", target._id);
     if (!current) {

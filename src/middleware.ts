@@ -26,6 +26,8 @@ const isProtectedRoute = createRouteMatcher([
   "/stock(.*)",
   "/expenses(.*)",
   "/cash-flow(.*)",
+  "/weekly(.*)",
+  "/appeals(.*)",
 ]);
 
 export default convexAuthNextjsMiddleware(async (request, { convexAuth }) => {

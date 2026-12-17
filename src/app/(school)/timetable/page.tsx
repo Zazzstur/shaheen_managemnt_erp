@@ -7,7 +7,7 @@ import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
 import { mutationResult } from "@/lib/result";
-import { canViewSchoolAdmin, isSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin, isOfficeAccount, isSchoolAdmin } from "@/lib/access";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PersonField } from "@/components/person-field";
@@ -44,7 +44,7 @@ export default function TimetablePage() {
   const subjects = useQuery(api.catalog.listSubjects);
   const teachers = useQuery(
     api.timetables.listTeachers,
-    me?.role === "super_admin" || me?.role === "teacher" ? {} : "skip",
+    me && (isOfficeAccount(me) || me.role === "teacher") ? {} : "skip",
   );
   const [classId, setClassId] = useState<Id<"classes"> | "">("");
   const [assistantRows, setAssistantRows] = useState<Record<string, number>>(

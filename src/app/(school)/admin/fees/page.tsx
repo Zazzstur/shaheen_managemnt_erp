@@ -10,7 +10,7 @@ import { Download } from "lucide-react";
 import { domToBlob } from "modern-screenshot";
 import { toast } from "sonner";
 import { mutationResult } from "@/lib/result";
-import { canViewSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin, isOfficeAccount } from "@/lib/access";
 import { TintedName } from "@/components/tinted-name";
 import { downloadCsv } from "@/lib/downloadCsv";
 import {
@@ -761,7 +761,7 @@ async function placeInvoiceInWhatsApp(phone: string, caption: string, file: File
 
 function FeeInvoice({ paymentId }: { paymentId: Id<"feePayments"> }) {
   const me = useQuery(api.users.me);
-  const canEditFees = me?.role === "super_admin";
+  const canEditFees = me ? isOfficeAccount(me) : false;
   const invoice = useQuery(api.fees.paymentInvoice, { paymentId });
   const savedMessage = useQuery(api.fees.invoiceMessage);
   const setInvoiceMessage = useMutation(api.fees.setInvoiceMessage);
@@ -1386,7 +1386,7 @@ export default function FeesPage() {
   const [downloading, setDownloading] = useState(false);
   const trimmed = term.trim();
   const isAdmin = me ? canViewSchoolAdmin(me) : false;
-  const canCollect = me?.role === "super_admin";
+  const canCollect = me ? isOfficeAccount(me) : false;
   const idle = classId === "" && trimmed.length === 0;
   const filtering =
     classId !== "" || (feeStatus !== "all" && trimmed.length >= 1);

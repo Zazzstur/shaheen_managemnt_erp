@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
+import { isOfficeAccount } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -968,7 +969,7 @@ export default function MonthlyTestsPage() {
   }
   if (
     me === null ||
-    (me.role !== "teacher" && me.role !== "super_admin") ||
+    (me.role !== "teacher" && !isOfficeAccount(me)) ||
     me.staffRole === "driver" ||
     me.staffRole === "staff"
   ) {
@@ -980,7 +981,7 @@ export default function MonthlyTestsPage() {
   }
   if (
     me.staffRole !== "data_entry" &&
-    (me.role === "super_admin" || me.staffRole === "observer")
+    (isOfficeAccount(me) || me.staffRole === "observer")
   ) {
     return <OfficeMonthlyTests canEdit={me.staffRole !== "observer"} />;
   }

@@ -17,6 +17,7 @@ import {
   feeListItemValidator,
   feeStatusValidator,
 } from "./lib/validators";
+import { raiseAppeal, rupees } from "./lib/appeals";
 import { studentName } from "./lib/studentName";
 import {
   feeQuoteValidator,
@@ -927,7 +928,7 @@ export const recordSettlement = mutation({
   },
   returns: v.id("feePayments"),
   handler: async (ctx, args) => {
-    await requireSuperAdmin(ctx);
+    const user = await requireSuperAdmin(ctx);
     if (!isIsoDate(args.paidOn)) {
       throw new Error("Payment date must be YYYY-MM-DD");
     }
@@ -945,6 +946,14 @@ export const recordSettlement = mutation({
       throw new Error("Student not found");
     }
     const prepared = await prepareSettlement(ctx, student, args);
+    if (user.role === "admin" && prepared.discount) {
+      await raiseAppeal(ctx, {
+        kind: "discount",
+        summary: `${studentName(student)} was given a fee discount of ${rupees(prepared.discount.amount)}. ${prepared.discount.reason}`,
+        raisedBy: user._id,
+        studentId: student._id,
+      });
+    }
     const note = args.note?.trim();
     return await ctx.db.insert("feePayments", {
       studentId: args.studentId,

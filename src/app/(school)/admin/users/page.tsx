@@ -10,7 +10,7 @@ import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
 import { mutationResult } from "@/lib/result";
 import { StaffProfileDialog } from "@/components/staff-profile-dialog";
-import { canViewSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin, isOfficeAccount } from "@/lib/access";
 import { teacherAccountSchema } from "@/lib/schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -190,11 +190,13 @@ function EmploymentFields({
   name,
   monthlySalary,
   joiningDate,
+  appealMode,
 }: {
   userId: Id<"users">;
   name: string;
   monthlySalary?: number;
   joiningDate?: string;
+  appealMode: boolean;
 }) {
   const save = useMutation(api.staff.setEmployment);
   const [date, setDate] = useState(joiningDate ?? "");
@@ -213,6 +215,8 @@ function EmploymentFields({
   const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(date);
   const unchanged =
     date === (joiningDate ?? "") && salary.trim() === salaryDraft(monthlySalary);
+  const salaryChanged = salary.trim() !== salaryDraft(monthlySalary);
+  const appealing = appealMode && salaryChanged;
   const canSave = salaryValid && dateValid && !unchanged && !saving;
 
   async function onSave() {
@@ -226,7 +230,11 @@ function EmploymentFields({
         monthlySalary: salaryNumber,
         joiningDate: date,
       });
-      toast.success(`Saved employment for ${name}`);
+      toast.success(
+        appealing
+          ? `Salary appeal sent for ${name}`
+          : `Saved employment for ${name}`,
+      );
     } catch (error) {
       toast.error(mutationResult(error).message);
     } finally {
@@ -271,7 +279,7 @@ function EmploymentFields({
             disabled={!canSave}
             onClick={() => void onSave()}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving…" : appealing ? "Appeal" : "Save"}
           </Button>
         </div>
         {monthlySalary !== undefined ? (
@@ -286,11 +294,15 @@ function EmploymentFields({
 
 function StaffAdmin({
   onOpenProfile,
+  appealMode,
 }: {
   onOpenProfile: (userId: Id<"users">) => void;
+  appealMode: boolean;
 }) {
   const teachers = useQuery(api.users.listByRole, { role: "teacher" });
   const admins = useQuery(api.users.listByRole, { role: "super_admin" });
+  const officeAdmins = useQuery(api.users.listByRole, { role: "admin" });
+  const pendingStaff = useQuery(api.appeals.pendingStaff, appealMode ? {} : "skip");
   const createTeacher = useAction(api.users.createTeacher);
   const setStatus = useMutation(api.users.setStatus);
   const assignStaffRole = useMutation(api.users.setStaffRole);
@@ -326,7 +338,7 @@ function StaffAdmin({
   });
 
   const people = useMemo(() => {
-    const rows = [...(admins ?? []), ...(teachers ?? [])].sort((a, b) =>
+    const rows = [...(admins ?? []), ...(officeAdmins ?? []), ...(teachers ?? [])].sort((a, b) =>
       displayName(a).localeCompare(displayName(b)),
     );
     const query = search.trim().toLowerCase();
@@ -338,8 +350,13 @@ function StaffAdmin({
         .filter(Boolean)
         .some((value) => value!.toLowerCase().includes(query)),
     );
-  }, [admins, teachers, search]);
-  const missingEmployment = [...(admins ?? []), ...(teachers ?? [])].filter(
+  }, [admins, officeAdmins, teachers, search]);
+  const pendingRemoval = new Set(
+    (pendingStaff ?? [])
+      .filter((row) => row.kind === "removal")
+      .map((row) => row.staffUserId),
+  );
+  const missingEmployment = [...(admins ?? []), ...(officeAdmins ?? []), ...(teachers ?? [])].filter(
     (user) => user.monthlySalary === undefined || !user.joiningDate,
   ).length;
 
@@ -673,6 +690,7 @@ function StaffAdmin({
                       name={displayName(user)}
                       monthlySalary={user.monthlySalary}
                       joiningDate={user.joiningDate}
+                      appealMode={appealMode}
                     />
                     <TableCell>
                       <div className="flex items-center gap-2">
@@ -824,7 +842,8 @@ function StaffAdmin({
                         variant="destructive"
                         disabled={
                           timetableClasses === undefined ||
-                          deletingId === user._id
+                          deletingId === user._id ||
+                          pendingRemoval.has(user._id)
                         }
                         onClick={(event) => {
                           event.preventDefault();
@@ -846,7 +865,7 @@ function StaffAdmin({
                           });
                         }}
                       >
-                        Delete
+                        {pendingRemoval.has(user._id) ? "Pending" : "Delete"}
                       </Button>
                       ) : null}
                     </TableCell>
@@ -898,7 +917,11 @@ function StaffAdmin({
                 setDeletingId(userId);
                 void deleteTeacher({ userId })
                   .then(() => {
-                    toast.success("Staff member deleted");
+                    toast.success(
+                      appealMode
+                        ? "Removal appeal sent to the super admin"
+                        : "Staff member deleted",
+                    );
                     setPendingDelete(null);
                   })
                   .catch((error) => {
@@ -909,7 +932,13 @@ function StaffAdmin({
                   });
               }}
             >
-              {deletingId ? "Deleting…" : "Delete"}
+              {deletingId
+                ? appealMode
+                  ? "Sending…"
+                  : "Deleting…"
+                : appealMode
+                  ? "Appeal"
+                  : "Delete"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1028,6 +1057,7 @@ function EmploymentOnly({
                         name={row.name}
                         monthlySalary={row.monthlySalary}
                         joiningDate={row.joiningDate}
+                        appealMode={false}
                       />
                     )}
                   </TableRow>
@@ -1064,10 +1094,13 @@ export default function StaffPage() {
       </p>
     );
   }
-  if (me.role === "super_admin") {
+  if (isOfficeAccount(me)) {
     return (
       <>
-        <StaffAdmin onOpenProfile={setProfileId} />
+        <StaffAdmin
+          onOpenProfile={setProfileId}
+          appealMode={me.role === "admin"}
+        />
         {profile}
       </>
     );

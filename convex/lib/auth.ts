@@ -115,6 +115,21 @@ export async function requireSuperAdmin(
   return await requireRoles(ctx, ["super_admin"]);
 }
 
+/** The Super admin account only. Admin keeps the wider office role. */
+export async function requireExactSuperAdmin(
+  ctx: QueryCtx | MutationCtx,
+): Promise<Doc<"users">> {
+  const user = await getCurrentUser(ctx);
+  if (user.role !== "super_admin") {
+    throw new Error("Unauthorized: insufficient role");
+  }
+  rejectObserver(user);
+  if (user.staffRole === "data_entry") {
+    throw new Error("Unauthorized: insufficient role");
+  }
+  return user;
+}
+
 export function isIncharge(user: { staffRole?: string }) {
   return user.staffRole === "incharge";
 }

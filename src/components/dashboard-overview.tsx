@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "@convex/_generated/api";
+import { isOfficeAccount } from "@/lib/access";
 import {
   Card,
   CardContent,
@@ -936,7 +937,7 @@ export function DashboardOverview() {
   const me = useQuery(api.users.me);
   const headcount = useQuery(
     api.dashboard.todayHeadcount,
-    mounted && me?.role === "super_admin" ? { date: today } : "skip",
+    mounted && me && isOfficeAccount(me) ? { date: today } : "skip",
   );
   const data = useQuery(
     api.dashboard.overview,
@@ -945,7 +946,7 @@ export function DashboardOverview() {
 
   return (
     <section className="space-y-4">
-      {mounted && me?.role === "super_admin" ? (
+      {mounted && me && isOfficeAccount(me) ? (
         <div className="space-y-3">
           <div>
             <h2 className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">

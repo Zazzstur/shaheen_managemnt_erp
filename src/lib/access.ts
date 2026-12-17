@@ -1,12 +1,12 @@
+export function isOfficeAccount(user: { role: string }): boolean {
+  return user.role === "admin" || user.role === "super_admin";
+}
+
 export function isSchoolAdmin(user: {
   role: string;
   staffRole?: string;
 }): boolean {
-  return (
-    user.role === "admin" ||
-    user.role === "super_admin" ||
-    user.staffRole === "data_entry"
-  );
+  return isOfficeAccount(user) || user.staffRole === "data_entry";
 }
 
 export function canViewSchoolAdmin(user: {
@@ -34,6 +34,7 @@ const OFFICE_PREFIXES = [
   "/stock",
   "/expenses",
   "/cash-flow",
+  "/weekly",
 ];
 
 export function isOfficePath(pathname: string) {

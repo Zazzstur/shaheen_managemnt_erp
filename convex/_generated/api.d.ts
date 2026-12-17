@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as appeals from "../appeals.js";
 import type * as attendance from "../attendance.js";
 import type * as auth from "../auth.js";
 import type * as cashFlow from "../cashFlow.js";
@@ -24,6 +25,7 @@ import type * as freeClasses from "../freeClasses.js";
 import type * as fuel from "../fuel.js";
 import type * as homework from "../homework.js";
 import type * as http from "../http.js";
+import type * as lib_appeals from "../lib/appeals.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_classColors from "../lib/classColors.js";
 import type * as lib_classHistory from "../lib/classHistory.js";
@@ -62,6 +64,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  appeals: typeof appeals;
   attendance: typeof attendance;
   auth: typeof auth;
   cashFlow: typeof cashFlow;
@@ -78,6 +81,7 @@ declare const fullApi: ApiFromModules<{
   fuel: typeof fuel;
   homework: typeof homework;
   http: typeof http;
+  "lib/appeals": typeof lib_appeals;
   "lib/auth": typeof lib_auth;
   "lib/classColors": typeof lib_classColors;
   "lib/classHistory": typeof lib_classHistory;

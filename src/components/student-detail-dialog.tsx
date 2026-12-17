@@ -738,35 +738,35 @@ const ACADEMIC_LINKS = [
     path: "/report-cards",
     category: "class_test_1",
     className:
-      "border-sky-400/80 bg-sky-100 text-sky-950 hover:bg-sky-200 dark:border-sky-500/70 dark:bg-sky-950 dark:text-sky-50 dark:hover:bg-sky-900",
+      "border-blue-600 bg-blue-600 text-white hover:bg-blue-700 dark:border-blue-500 dark:bg-blue-500 dark:hover:bg-blue-400",
   },
   {
     label: "Half yearly",
     path: "/report-cards",
     category: "half_yearly",
     className:
-      "border-amber-400/80 bg-amber-100 text-amber-950 hover:bg-amber-200 dark:border-amber-500/70 dark:bg-amber-950 dark:text-amber-50 dark:hover:bg-amber-900",
+      "border-orange-500 bg-orange-500 text-white hover:bg-orange-600 dark:border-orange-400 dark:bg-orange-400 dark:text-orange-950 dark:hover:bg-orange-300",
   },
   {
     label: "Periodic test 2",
     path: "/report-cards",
     category: "class_test_2",
     className:
-      "border-violet-400/80 bg-violet-100 text-violet-950 hover:bg-violet-200 dark:border-violet-500/70 dark:bg-violet-950 dark:text-violet-50 dark:hover:bg-violet-900",
+      "border-violet-600 bg-violet-600 text-white hover:bg-violet-700 dark:border-violet-500 dark:bg-violet-500 dark:hover:bg-violet-400",
   },
   {
     label: "Annuals",
     path: "/report-cards",
     category: "annuals",
     className:
-      "border-emerald-400/80 bg-emerald-100 text-emerald-950 hover:bg-emerald-200 dark:border-emerald-500/70 dark:bg-emerald-950 dark:text-emerald-50 dark:hover:bg-emerald-900",
+      "border-teal-600 bg-teal-600 text-white hover:bg-teal-700 dark:border-teal-500 dark:bg-teal-500 dark:hover:bg-teal-400",
   },
   {
     label: "Monthly tests",
     path: "/monthly-tests",
     category: "",
     className:
-      "border-rose-400/80 bg-rose-100 text-rose-950 hover:bg-rose-200 dark:border-rose-500/70 dark:bg-rose-950 dark:text-rose-50 dark:hover:bg-rose-900",
+      "border-rose-600 bg-rose-600 text-white hover:bg-rose-700 dark:border-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400",
   },
 ] as const;
 
@@ -809,19 +809,22 @@ function AcademicReportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md">
         <DialogHeader className="pr-8">
           <DialogTitle>
             {heading ? `Academic report · ${heading}` : "Academic report"}
           </DialogTitle>
         </DialogHeader>
-        <div className="grid gap-2">
-          {ACADEMIC_LINKS.map((option) => (
+        <div className="mx-auto grid w-fit grid-cols-2 gap-3">
+          {ACADEMIC_LINKS.map((option, index) => (
             <Button
               key={option.label}
               type="button"
-              variant="outline"
-              className={`h-12 w-full justify-start px-4 text-base font-semibold ${option.className}`}
+              className={`size-32 whitespace-normal rounded-2xl px-3 text-center text-sm font-semibold leading-snug ${
+                index === ACADEMIC_LINKS.length - 1
+                  ? "col-span-2 justify-self-center"
+                  : ""
+              } ${option.className}`}
               onClick={() => openDestination(option)}
             >
               {option.label}

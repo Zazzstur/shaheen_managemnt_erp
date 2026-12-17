@@ -74,6 +74,7 @@ const STAR_RULES: readonly StarRule[] = [
   { path: "/admin/discounts", roles: ["super_admin", "parent", "student"] },
   { path: "/expenses", roles: ["super_admin"] },
   { path: "/cash-flow", roles: ["super_admin"] },
+  { path: "/weekly", roles: ["super_admin"] },
 ];
 
 function isInternalAppPath(path: string) {
@@ -115,6 +116,7 @@ const OFFICE_PREFIXES = [
   "/stock",
   "/expenses",
   "/cash-flow",
+  "/weekly",
 ];
 
 function isOfficePath(path: string) {

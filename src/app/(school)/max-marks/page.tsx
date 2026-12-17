@@ -6,6 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
+import { isOfficeAccount } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -315,7 +316,7 @@ function MaxMarksScreen() {
   if (me === undefined) {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
-  if (me === null || me.role !== "super_admin") {
+  if (me === null || !isOfficeAccount(me)) {
     return (
       <p className="text-sm text-muted-foreground">
         Max marks is for the office.

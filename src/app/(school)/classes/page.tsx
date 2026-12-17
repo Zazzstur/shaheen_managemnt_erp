@@ -12,7 +12,7 @@ import { CLASS_COLORS } from "@convex/lib/classColors";
 import { feeYearLabel, feeYearStartYear } from "@convex/lib/feeLedger";
 import { classFormSchema, type ClassFormInput } from "@/lib/schemas";
 import { mutationResult } from "@/lib/result";
-import { canViewSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin, isOfficeAccount } from "@/lib/access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -141,7 +141,7 @@ export default function ClassesPage() {
     }
   }, [open, form]);
 
-  const canEdit = me?.role === "super_admin";
+  const canEdit = me ? isOfficeAccount(me) : false;
 
   if (me && !canViewSchoolAdmin(me)) {
     return (

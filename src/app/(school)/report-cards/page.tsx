@@ -7,6 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
+import { isOfficeAccount } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -882,7 +883,7 @@ export default function ReportCardsPage() {
   const officeView =
     me !== undefined &&
     me !== null &&
-    (me.role === "super_admin" || me.staffRole === "observer");
+    (isOfficeAccount(me) || me.staffRole === "observer");
 
   useEffect(() => {
     if (!officeView || focusApplied.current || classes === undefined) {
@@ -929,7 +930,7 @@ export default function ReportCardsPage() {
   if (me === undefined) {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
-  if (me === null || (me.role !== "teacher" && me.role !== "super_admin")) {
+  if (me === null || (me.role !== "teacher" && !isOfficeAccount(me))) {
     return (
       <p className="text-sm text-muted-foreground">
         Only staff can create report cards.

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { toast } from "sonner";
-import { canViewSchoolAdmin, isSchoolAdmin } from "@/lib/access";
+import { canViewSchoolAdmin } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +42,7 @@ import {
 
 type PaymentMode = "cash" | "online";
 type CreditSource = "fee" | "transport" | "fund";
-type ExpenseKind = "salary" | "office" | "fuel" | "stock";
+type ExpenseKind = "salary" | "office" | "fuel" | "stock" | "taken";
 
 const MAX_AMOUNT = 10_000_000;
 const MAX_NOTE = 200;
@@ -53,6 +53,16 @@ function money(value: number) {
     currency: "INR",
     minimumFractionDigits: 2,
   });
+}
+
+function sumAmounts(rows: { amount: number }[]) {
+  let cents = 0;
+  for (const row of rows) {
+    if (Number.isFinite(row.amount)) {
+      cents += Math.round(row.amount * 100);
+    }
+  }
+  return cents / 100;
 }
 
 function formatDay(iso: string) {
@@ -283,29 +293,55 @@ function creditDaySeries(rows: CreditRow[]) {
     }));
 }
 
-function CreditLegend() {
+function legendButtonClass(active: boolean) {
+  return `flex items-center gap-1.5 rounded-md px-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
+    active
+      ? "font-semibold text-foreground ring-2 ring-foreground/30"
+      : "text-muted-foreground hover:text-foreground"
+  }`;
+}
+
+function CreditLegend({
+  selected,
+  onSelect,
+}: {
+  selected: CreditSource | null;
+  onSelect: (source: CreditSource) => void;
+}) {
   return (
-    <ul className="grid h-10 grid-cols-2 content-start gap-x-2 text-xs leading-4 text-muted-foreground">
-      {CREDIT_SOURCES.map((item) => (
-        <li key={item.source} className="flex items-center gap-1.5">
-          <span className={`size-2 rounded-sm ${item.swatch}`} aria-hidden />
-          {item.label}
-        </li>
-      ))}
+    <ul className="grid h-10 grid-cols-2 content-start gap-x-2 text-xs leading-4">
+      {CREDIT_SOURCES.map((item) => {
+        const active = selected === item.source;
+        return (
+          <li key={item.source}>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(item.source)}
+              className={legendButtonClass(active)}
+            >
+              <span className={`size-2 rounded-sm ${item.swatch}`} aria-hidden />
+              {item.label}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 function CreditSegments({
   point,
+  source,
 }: {
   point: { fees: number; transport: number; funds: number };
+  source: CreditSource | null;
 }) {
   const parts = [
     { source: "fund" as const, value: point.funds },
     { source: "transport" as const, value: point.transport },
     { source: "fee" as const, value: point.fees },
-  ];
+  ].filter((part) => source === null || part.source === source);
   return (
     <>
       {parts.map((part) => {
@@ -330,15 +366,19 @@ function CreditSegments({
 function CreditMonthDetail({
   point,
   rows,
+  source,
 }: {
   point: CreditMonthPoint;
   rows: CreditRow[];
+  source: CreditSource | null;
 }) {
   const days = creditDaySeries(rows);
+  const amountOf = (day: { fees: number; transport: number; funds: number }) =>
+    source ? creditPart(day, source) : creditTotal(day);
   const plot = 112;
   let max = 0;
   for (const day of days) {
-    max = Math.max(max, creditTotal(day));
+    max = Math.max(max, amountOf(day));
   }
   const wide = days.length > 0 && days.length <= 8;
   const slot = wide ? 48 : days.length > 14 ? 28 : 36;
@@ -348,8 +388,7 @@ function CreditMonthDetail({
   return (
     <div className="space-y-2 rounded-lg px-3 py-2.5 ring-1 ring-foreground/10">
       <p className="text-xs text-muted-foreground">Credits by day</p>
-      {days.length === 0 ? null : (
-        <div className="flex items-start gap-1.5">
+      <div className="flex items-start gap-1.5">
           <div
             className="flex shrink-0 flex-col justify-between text-right text-[10px] leading-none text-muted-foreground tabular-nums"
             style={{ height: plot }}
@@ -366,9 +405,23 @@ function CreditMonthDetail({
                 style={{ height: plot }}
               >
                 {days.map((day) => {
-                  const total = creditTotal(day);
+                  const total = amountOf(day);
+                  if (total <= 0) {
+                    return (
+                      <div
+                        key={day.date}
+                        className="h-full shrink-0"
+                        style={{ width: slot }}
+                      />
+                    );
+                  }
                   const height = max > 0 ? (total / max) * plot : 0;
-                  const summary = `${formatDay(day.date)}: ${money(total)}. Fees ${money(day.fees)}, transport ${money(day.transport)}, funds ${money(day.funds)}.`;
+                  const label = CREDIT_SOURCES.find(
+                    (item) => item.source === source,
+                  )?.label;
+                  const summary = source
+                    ? `${formatDay(day.date)}: ${money(total)}. ${label}.`
+                    : `${formatDay(day.date)}: ${money(total)}. Fees ${money(day.fees)}, transport ${money(day.transport)}, funds ${money(day.funds)}.`;
                   return (
                     <div
                       key={day.date}
@@ -382,7 +435,7 @@ function CreditMonthDetail({
                         className="flex flex-col overflow-hidden rounded-t-[3px]"
                         style={{ height, width: barWidth }}
                       >
-                        <CreditSegments point={day} />
+                        <CreditSegments point={day} source={source} />
                       </div>
                     </div>
                   );
@@ -407,32 +460,66 @@ function CreditMonthDetail({
             </div>
           </div>
         </div>
-      )}
     </div>
   );
 }
 
+function creditPart(
+  point: { fees: number; transport: number; funds: number },
+  source: CreditSource,
+) {
+  if (source === "fee") {
+    return point.fees;
+  }
+  if (source === "transport") {
+    return point.transport;
+  }
+  return point.funds;
+}
+
+const CREDIT_RECORD_EMPTY: Record<CreditSource, string> = {
+  fee: "No fee payments",
+  transport: "No transport payments",
+  fund: "No fund credits",
+};
+
 function CreditBreakdown({
   point,
+  selected,
+  onSelect,
 }: {
   point: { fees: number; transport: number; funds: number };
+  selected: CreditSource | null;
+  onSelect: (source: CreditSource) => void;
 }) {
   return (
     <ul className="space-y-1">
       {CREDIT_SOURCES.map((item) => {
-        const value =
-          item.source === "fee"
-            ? point.fees
-            : item.source === "transport"
-              ? point.transport
-              : point.funds;
+        const value = creditPart(point, item.source);
+        const active = selected === item.source;
         return (
-          <li key={item.source} className="flex items-center gap-1.5 text-xs">
-            <span className={`size-2 shrink-0 rounded-sm ${item.swatch}`} aria-hidden />
-            <span className="text-muted-foreground">{item.label}</span>
-            <span className={`font-medium tabular-nums ${item.amount}`}>
-              {money(value)}
-            </span>
+          <li key={item.source}>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(item.source)}
+              className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
+                active
+                  ? "bg-muted font-semibold text-foreground ring-2 ring-foreground/30"
+                  : "hover:bg-muted/70"
+              }`}
+            >
+              <span
+                className={`size-2 shrink-0 rounded-sm ${item.swatch}`}
+                aria-hidden
+              />
+              <span className={active ? "text-foreground" : "text-muted-foreground"}>
+                {item.label}
+              </span>
+              <span className={`font-medium tabular-nums ${item.amount}`}>
+                {money(value)}
+              </span>
+            </button>
           </li>
         );
       })}
@@ -445,11 +532,17 @@ function CreditMonthChart({
   rows,
   selectedMonth,
   onSelectMonth,
+  series,
+  onSelectSeries,
+  category,
 }: {
   points: CreditMonthPoint[];
   rows: CreditRow[];
   selectedMonth: string | null;
   onSelectMonth: (month: string | null) => void;
+  series: CreditSource | null;
+  onSelectSeries: (source: CreditSource) => void;
+  category: CreditSource | null;
 }) {
   const backRef = useRef<HTMLButtonElement>(null);
   const barRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -479,13 +572,20 @@ function CreditMonthChart({
   }
 
   if (selected) {
+    const categoryMeta =
+      CREDIT_SOURCES.find((item) => item.source === category) ?? null;
     const monthRows = rows
-      .filter(
-        (row) =>
-          row.date.slice(0, 7) === selected.month && creditSourceOf(row) !== null,
-      )
+      .filter((row) => {
+        if (row.date.slice(0, 7) !== selected.month) {
+          return false;
+        }
+        const rowSource = creditSourceOf(row);
+        if (!rowSource) {
+          return false;
+        }
+        return !category || rowSource === category;
+      })
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-    const total = creditTotal(selected);
     return (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -499,20 +599,40 @@ function CreditMonthChart({
             All months
           </Button>
           <p className="text-right text-sm leading-tight font-medium">
-            <span className="block">{selected.label}</span>
-            <span className="text-green-700 tabular-nums dark:text-green-400">
-              {money(total)}
+            <span className="block">
+              {categoryMeta
+                ? `${categoryMeta.label} in ${selected.label}`
+                : selected.label}
+            </span>
+            <span
+              className={`tabular-nums ${categoryMeta?.amount ?? "text-green-700 dark:text-green-400"}`}
+            >
+              {money(
+                category
+                  ? creditPart(selected, category)
+                  : creditTotal(selected),
+              )}
             </span>
           </p>
         </div>
-        <CreditMonthDetail point={selected} rows={monthRows} />
+        <CreditMonthDetail point={selected} rows={monthRows} source={category} />
+        <SeriesRows
+          rows={monthRows}
+          amountClass={categoryMeta?.amount ?? "text-green-700 dark:text-green-400"}
+          empty={
+            categoryMeta
+              ? `${CREDIT_RECORD_EMPTY[categoryMeta.source]} in ${selected.label}.`
+              : "No credits in this month."
+          }
+        />
       </div>
     );
   }
 
+  const seriesMeta = CREDIT_SOURCES.find((item) => item.source === series) ?? null;
   let max = 0;
   for (const point of points) {
-    max = Math.max(max, creditTotal(point));
+    max = Math.max(max, series ? creditPart(point, series) : creditTotal(point));
   }
   const scale = max > 0 ? max * 1.12 : 1;
 
@@ -524,8 +644,10 @@ function CreditMonthChart({
 
   return (
     <div className="flex h-full flex-col gap-2">
-      <CreditLegend />
-      <p className="text-xs leading-4 text-muted-foreground">Credits by month</p>
+      <CreditLegend selected={series} onSelect={onSelectSeries} />
+      <p className="text-xs leading-4 text-muted-foreground">
+        {seriesMeta ? `${seriesMeta.label} by month` : "Credits by month"}
+      </p>
       <div className="mt-auto overflow-x-auto">
         <div
           className={spread ? "w-full" : "px-1.5"}
@@ -540,11 +662,14 @@ function CreditMonthChart({
             style={{ height: plotHeight }}
           >
             {points.map((point) => {
-              const total = creditTotal(point);
+              const total = series ? creditPart(point, series) : creditTotal(point);
               const height =
                 total > 0
                   ? Math.max((total / scale) * (plotHeight - 8), 4)
                   : 0;
+              const detail = seriesMeta
+                ? seriesMeta.label
+                : `Fees ${money(point.fees)}, transport ${money(point.transport)}, funds ${money(point.funds)}`;
               return (
                 <div
                   key={point.month}
@@ -567,11 +692,11 @@ function CreditMonthChart({
                       type="button"
                       onClick={() => showMonth(point.month)}
                       title={`${point.label}: ${money(total)}`}
-                      aria-label={`${point.label}, ${money(total)}. Fees ${money(point.fees)}, transport ${money(point.transport)}, funds ${money(point.funds)}. Show this month.`}
+                      aria-label={`${point.label}, ${money(total)}. ${detail}. Show this month.`}
                       className="flex flex-col overflow-hidden rounded-t-[3px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                       style={{ height, width: barWidth }}
                     >
-                      <CreditSegments point={point} />
+                      <CreditSegments point={point} source={series} />
                     </button>
                   ) : null}
                 </div>
@@ -599,6 +724,35 @@ function CreditMonthChart({
   );
 }
 
+function SeriesRows({
+  rows,
+  amountClass,
+  empty,
+}: {
+  rows: CreditRow[];
+  amountClass: string;
+  empty: string;
+}) {
+  if (rows.length === 0) {
+    return <p className="text-sm text-muted-foreground">{empty}</p>;
+  }
+  return (
+    <ul className="max-h-36 space-y-1 overflow-auto text-xs">
+      {rows.map((row) => (
+        <li key={row.id} className="flex items-baseline justify-between gap-2">
+          <span>
+            <span className="text-muted-foreground">{formatDay(row.date)}</span>{" "}
+            <span className="font-medium">{row.description}</span>
+          </span>
+          <span className={`shrink-0 font-medium tabular-nums ${amountClass}`}>
+            {money(row.amount)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 type DebitMonthPoint = {
   month: string;
   label: string;
@@ -606,6 +760,7 @@ type DebitMonthPoint = {
   office: number;
   fuel: number;
   stock: number;
+  taken: number;
 };
 
 type DebitParts = {
@@ -613,6 +768,7 @@ type DebitParts = {
   office: number;
   fuel: number;
   stock: number;
+  taken: number;
 };
 
 const EXPENSE_KINDS: {
@@ -645,6 +801,12 @@ const EXPENSE_KINDS: {
     swatch: "bg-[#0f766e] dark:bg-[#2dd4bf]",
     amount: "text-[#0f766e] dark:text-[#2dd4bf]",
   },
+  {
+    kind: "taken",
+    label: "Funds taken",
+    swatch: "bg-[#be123c] dark:bg-[#fb7185]",
+    amount: "text-[#be123c] dark:text-[#fb7185]",
+  },
 ];
 
 function expenseKindOf(movement: {
@@ -659,7 +821,8 @@ function expenseKindOf(movement: {
     movement.expense === "salary" ||
     movement.expense === "office" ||
     movement.expense === "fuel" ||
-    movement.expense === "stock"
+    movement.expense === "stock" ||
+    movement.expense === "taken"
   ) {
     return movement.expense;
   }
@@ -691,7 +854,10 @@ function debitPart(
   if (kind === "fuel") {
     return point.fuel;
   }
-  return point.stock;
+  if (kind === "stock") {
+    return point.stock;
+  }
+  return point.taken;
 }
 
 function debitMonthSeries(
@@ -707,6 +873,7 @@ function debitMonthSeries(
   const office = new Map<string, number>();
   const fuel = new Map<string, number>();
   const stock = new Map<string, number>();
+  const taken = new Map<string, number>();
   const seen = new Set<string>();
   for (const movement of movements) {
     const month = movement.date.slice(0, 7);
@@ -726,7 +893,9 @@ function debitMonthSeries(
           ? office
           : kind === "fuel"
             ? fuel
-            : stock;
+            : kind === "stock"
+              ? stock
+              : taken;
     bucket.set(month, (bucket.get(month) ?? 0) + cents);
   }
   return [...seen].sort().map((month) => {
@@ -738,12 +907,13 @@ function debitMonthSeries(
       office: (office.get(month) ?? 0) / 100,
       fuel: (fuel.get(month) ?? 0) / 100,
       stock: (stock.get(month) ?? 0) / 100,
+      taken: (taken.get(month) ?? 0) / 100,
     };
   });
 }
 
 function debitTotal(point: DebitParts) {
-  return point.salary + point.office + point.fuel + point.stock;
+  return point.salary + point.office + point.fuel + point.stock + point.taken;
 }
 
 function debitDaySeries(rows: CreditRow[]) {
@@ -751,6 +921,7 @@ function debitDaySeries(rows: CreditRow[]) {
   const office = new Map<string, number>();
   const fuel = new Map<string, number>();
   const stock = new Map<string, number>();
+  const taken = new Map<string, number>();
   for (const row of rows) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !Number.isFinite(row.amount)) {
       continue;
@@ -770,7 +941,9 @@ function debitDaySeries(rows: CreditRow[]) {
           ? office
           : kind === "fuel"
             ? fuel
-            : stock;
+            : kind === "stock"
+              ? stock
+              : taken;
     bucket.set(row.date, (bucket.get(row.date) ?? 0) + cents);
   }
   return [
@@ -779,6 +952,7 @@ function debitDaySeries(rows: CreditRow[]) {
       ...office.keys(),
       ...fuel.keys(),
       ...stock.keys(),
+      ...taken.keys(),
     ]),
   ]
     .sort()
@@ -788,29 +962,53 @@ function debitDaySeries(rows: CreditRow[]) {
       office: (office.get(date) ?? 0) / 100,
       fuel: (fuel.get(date) ?? 0) / 100,
       stock: (stock.get(date) ?? 0) / 100,
+      taken: (taken.get(date) ?? 0) / 100,
     }));
 }
 
-function DebitLegend() {
+function DebitLegend({
+  selected,
+  onSelect,
+}: {
+  selected: ExpenseKind | null;
+  onSelect: (kind: ExpenseKind) => void;
+}) {
   return (
-    <ul className="grid h-10 grid-cols-2 content-start gap-x-2 text-xs leading-4 text-muted-foreground">
-      {EXPENSE_KINDS.map((item) => (
-        <li key={item.kind} className="flex items-center gap-1.5">
-          <span className={`size-2 rounded-sm ${item.swatch}`} aria-hidden />
-          {item.label}
-        </li>
-      ))}
+    <ul className="grid grid-cols-2 content-start gap-x-2 gap-y-1 text-xs leading-4">
+      {EXPENSE_KINDS.map((item) => {
+        const active = selected === item.kind;
+        return (
+          <li key={item.kind}>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(item.kind)}
+              className={legendButtonClass(active)}
+            >
+              <span className={`size-2 rounded-sm ${item.swatch}`} aria-hidden />
+              {item.label}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function DebitSegments({ point }: { point: DebitParts }) {
+function DebitSegments({
+  point,
+  kind,
+}: {
+  point: DebitParts;
+  kind: ExpenseKind | null;
+}) {
   const parts = [
+    { kind: "taken" as const, value: point.taken },
     { kind: "stock" as const, value: point.stock },
     { kind: "fuel" as const, value: point.fuel },
     { kind: "office" as const, value: point.office },
     { kind: "salary" as const, value: point.salary },
-  ];
+  ].filter((part) => kind === null || part.kind === kind);
   return (
     <>
       {parts.map((part) => {
@@ -841,15 +1039,19 @@ function debitBreakdown(point: DebitParts) {
 function DebitMonthDetail({
   point,
   rows,
+  kind,
 }: {
   point: DebitMonthPoint;
   rows: CreditRow[];
+  kind: ExpenseKind | null;
 }) {
   const days = debitDaySeries(rows);
+  const amountOf = (day: DebitParts) =>
+    kind ? debitPart(day, kind) : debitTotal(day);
   const plot = 112;
   let max = 0;
   for (const day of days) {
-    max = Math.max(max, debitTotal(day));
+    max = Math.max(max, amountOf(day));
   }
   const wide = days.length > 0 && days.length <= 8;
   const slot = wide ? 48 : days.length > 14 ? 28 : 36;
@@ -859,8 +1061,7 @@ function DebitMonthDetail({
   return (
     <div className="space-y-2 rounded-lg px-3 py-2.5 ring-1 ring-foreground/10">
       <p className="text-xs text-muted-foreground">Debits by day</p>
-      {days.length === 0 ? null : (
-        <div className="flex items-start gap-1.5">
+      <div className="flex items-start gap-1.5">
           <div
             className="flex shrink-0 flex-col justify-between text-right text-[10px] leading-none text-muted-foreground tabular-nums"
             style={{ height: plot }}
@@ -877,9 +1078,21 @@ function DebitMonthDetail({
                 style={{ height: plot }}
               >
                 {days.map((day) => {
-                  const total = debitTotal(day);
+                  const total = amountOf(day);
+                  if (total <= 0) {
+                    return (
+                      <div
+                        key={day.date}
+                        className="h-full shrink-0"
+                        style={{ width: slot }}
+                      />
+                    );
+                  }
                   const height = max > 0 ? (total / max) * plot : 0;
-                  const summary = `${formatDay(day.date)}: ${money(total)}. ${debitBreakdown(day)}.`;
+                  const label = EXPENSE_KINDS.find((item) => item.kind === kind)?.label;
+                  const summary = kind
+                    ? `${formatDay(day.date)}: ${money(total)}. ${label}.`
+                    : `${formatDay(day.date)}: ${money(total)}. ${debitBreakdown(day)}.`;
                   return (
                     <div
                       key={day.date}
@@ -893,7 +1106,7 @@ function DebitMonthDetail({
                         className="flex flex-col overflow-hidden rounded-t-[3px]"
                         style={{ height, width: barWidth }}
                       >
-                        <DebitSegments point={day} />
+                        <DebitSegments point={day} kind={kind} />
                       </div>
                     </div>
                   );
@@ -918,23 +1131,57 @@ function DebitMonthDetail({
             </div>
           </div>
         </div>
-      )}
     </div>
   );
 }
 
-function DebitBreakdown({ point }: { point: DebitParts }) {
+const DEBIT_RECORD_EMPTY: Record<ExpenseKind, string> = {
+  salary: "No staff payments",
+  office: "No office expenses",
+  fuel: "No fuel purchases",
+  stock: "No stock purchases",
+  taken: "No funds taken",
+};
+
+function DebitBreakdown({
+  point,
+  selected,
+  onSelect,
+}: {
+  point: DebitParts;
+  selected: ExpenseKind | null;
+  onSelect: (kind: ExpenseKind) => void;
+}) {
   return (
     <ul className="space-y-1">
-      {EXPENSE_KINDS.map((item) => (
-        <li key={item.kind} className="flex items-center gap-1.5 text-xs">
-          <span className={`size-2 shrink-0 rounded-sm ${item.swatch}`} aria-hidden />
-          <span className="text-muted-foreground">{item.label}</span>
-          <span className={`font-medium tabular-nums ${item.amount}`}>
-            {money(debitPart(point, item.kind))}
-          </span>
-        </li>
-      ))}
+      {EXPENSE_KINDS.map((item) => {
+        const active = selected === item.kind;
+        return (
+          <li key={item.kind}>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(item.kind)}
+              className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
+                active
+                  ? "bg-muted font-semibold text-foreground ring-2 ring-foreground/30"
+                  : "hover:bg-muted/70"
+              }`}
+            >
+              <span
+                className={`size-2 shrink-0 rounded-sm ${item.swatch}`}
+                aria-hidden
+              />
+              <span className={active ? "text-foreground" : "text-muted-foreground"}>
+                {item.label}
+              </span>
+              <span className={`font-medium tabular-nums ${item.amount}`}>
+                {money(debitPart(point, item.kind))}
+              </span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -944,11 +1191,17 @@ function DebitMonthChart({
   rows,
   selectedMonth,
   onSelectMonth,
+  series,
+  onSelectSeries,
+  category,
 }: {
   points: DebitMonthPoint[];
   rows: CreditRow[];
   selectedMonth: string | null;
   onSelectMonth: (month: string | null) => void;
+  series: ExpenseKind | null;
+  onSelectSeries: (kind: ExpenseKind) => void;
+  category: ExpenseKind | null;
 }) {
   const backRef = useRef<HTMLButtonElement>(null);
   const barRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -978,13 +1231,20 @@ function DebitMonthChart({
   }
 
   if (selected) {
+    const categoryMeta =
+      EXPENSE_KINDS.find((item) => item.kind === category) ?? null;
     const monthRows = rows
-      .filter(
-        (row) =>
-          row.date.slice(0, 7) === selected.month && expenseKindOf(row) !== null,
-      )
+      .filter((row) => {
+        if (row.date.slice(0, 7) !== selected.month) {
+          return false;
+        }
+        const rowKind = expenseKindOf(row);
+        if (!rowKind) {
+          return false;
+        }
+        return !category || rowKind === category;
+      })
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-    const total = debitTotal(selected);
     return (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -998,20 +1258,36 @@ function DebitMonthChart({
             All months
           </Button>
           <p className="text-right text-sm leading-tight font-medium">
-            <span className="block">{selected.label}</span>
-            <span className="text-[#dc2626] tabular-nums dark:text-[#f87171]">
-              {money(total)}
+            <span className="block">
+              {categoryMeta
+                ? `${categoryMeta.label} in ${selected.label}`
+                : selected.label}
+            </span>
+            <span
+              className={`tabular-nums ${categoryMeta?.amount ?? "text-[#dc2626] dark:text-[#f87171]"}`}
+            >
+              {money(category ? debitPart(selected, category) : debitTotal(selected))}
             </span>
           </p>
         </div>
-        <DebitMonthDetail point={selected} rows={monthRows} />
+        <DebitMonthDetail point={selected} rows={monthRows} kind={category} />
+        <SeriesRows
+          rows={monthRows}
+          amountClass={categoryMeta?.amount ?? "text-[#dc2626] dark:text-[#f87171]"}
+          empty={
+            categoryMeta
+              ? `${DEBIT_RECORD_EMPTY[categoryMeta.kind]} in ${selected.label}.`
+              : "No debits in this month."
+          }
+        />
       </div>
     );
   }
 
+  const seriesMeta = EXPENSE_KINDS.find((item) => item.kind === series) ?? null;
   let max = 0;
   for (const point of points) {
-    max = Math.max(max, debitTotal(point));
+    max = Math.max(max, series ? debitPart(point, series) : debitTotal(point));
   }
   const scale = max > 0 ? max * 1.12 : 1;
 
@@ -1023,8 +1299,10 @@ function DebitMonthChart({
 
   return (
     <div className="flex h-full flex-col gap-2">
-      <DebitLegend />
-      <p className="text-xs leading-4 text-muted-foreground">Debits by month</p>
+      <DebitLegend selected={series} onSelect={onSelectSeries} />
+      <p className="text-xs leading-4 text-muted-foreground">
+        {seriesMeta ? `${seriesMeta.label} by month` : "Debits by month"}
+      </p>
       <div className="mt-auto overflow-x-auto">
         <div
           className={spread ? "w-full" : "px-1.5"}
@@ -1039,11 +1317,12 @@ function DebitMonthChart({
             style={{ height: plotHeight }}
           >
             {points.map((point) => {
-              const total = debitTotal(point);
+              const total = series ? debitPart(point, series) : debitTotal(point);
               const height =
                 total > 0
                   ? Math.max((total / scale) * (plotHeight - 8), 4)
                   : 0;
+              const detail = seriesMeta ? seriesMeta.label : debitBreakdown(point);
               return (
                 <div
                   key={point.month}
@@ -1066,11 +1345,11 @@ function DebitMonthChart({
                       type="button"
                       onClick={() => showMonth(point.month)}
                       title={`${point.label}: ${money(total)}`}
-                      aria-label={`${point.label}, ${money(total)}. ${debitBreakdown(point)}. Show this month.`}
+                      aria-label={`${point.label}, ${money(total)}. ${detail}. Show this month.`}
                       className="flex flex-col overflow-hidden rounded-t-[3px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                       style={{ height, width: barWidth }}
                     >
-                      <DebitSegments point={point} />
+                      <DebitSegments point={point} kind={series} />
                     </button>
                   ) : null}
                 </div>
@@ -1134,7 +1413,8 @@ function CashMonthChart({
   const plotHeight = 120;
   const slot = 56;
   const barWidth = 22;
-  const scale = Math.max(Math.abs(max), Math.abs(min), 1);
+  const range = Math.max(max - min, 1);
+  const zeroTop = (max / range) * plotHeight;
   const spread = points.length <= 6;
 
   return (
@@ -1149,42 +1429,57 @@ function CashMonthChart({
           <div
             role="group"
             aria-label={caption}
-            className="flex items-end border-b border-foreground/20"
+            className="relative"
             style={{ height: plotHeight }}
           >
-            {points.map((point, index) => {
-              const value = values[index] ?? 0;
-              const negative = tone === "debit" || (tone === "balance" && value < 0);
-              const height =
-                value === 0
-                  ? 0
-                  : Math.max((Math.abs(value) / scale) * (plotHeight - 8), 4);
-              return (
-                <div
-                  key={point.month}
-                  className={
-                    spread
-                      ? "flex h-full min-w-0 flex-1 items-end justify-center"
-                      : "flex h-full shrink-0 items-end justify-center"
-                  }
-                  style={spread ? undefined : { width: slot }}
-                >
-                  {height > 0 ? (
-                    <div
-                      role="img"
-                      title={`${point.label}: ${money(value)}`}
-                      aria-label={`${point.label}: ${money(value)}`}
-                      className={
-                        negative
-                          ? "rounded-t-[3px] bg-red-600 dark:bg-red-400"
-                          : "rounded-t-[3px] bg-green-600 dark:bg-green-400"
-                      }
-                      style={{ height, width: barWidth }}
-                    />
-                  ) : null}
-                </div>
-              );
-            })}
+            <div
+              className="absolute inset-x-0 border-t border-foreground/20"
+              style={{ top: zeroTop }}
+            />
+            <div className="absolute inset-0 flex">
+              {points.map((point, index) => {
+                const value = values[index] ?? 0;
+                const negative =
+                  tone === "debit" || (tone === "balance" && value < 0);
+                const room = negative ? plotHeight - zeroTop : zeroTop;
+                const height =
+                  value === 0
+                    ? 0
+                    : Math.min(
+                        room,
+                        Math.max((Math.abs(value) / range) * plotHeight, 3),
+                      );
+                return (
+                  <div
+                    key={point.month}
+                    className={
+                      spread
+                        ? "relative h-full min-w-0 flex-1"
+                        : "relative h-full shrink-0"
+                    }
+                    style={spread ? undefined : { width: slot }}
+                  >
+                    {height > 0 ? (
+                      <div
+                        role="img"
+                        title={`${point.label}: ${money(value)}`}
+                        aria-label={`${point.label}: ${money(value)}`}
+                        className={
+                          negative
+                            ? "absolute left-1/2 -translate-x-1/2 rounded-b-[3px] bg-red-600 dark:bg-red-400"
+                            : "absolute left-1/2 -translate-x-1/2 rounded-t-[3px] bg-green-600 dark:bg-green-400"
+                        }
+                        style={
+                          negative
+                            ? { top: zeroTop, height, width: barWidth }
+                            : { bottom: plotHeight - zeroTop, height, width: barWidth }
+                        }
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
           </div>
           <div className="flex">
             {points.map((point) => (
@@ -1238,24 +1533,32 @@ function parseDate(value: string) {
 export default function CashFlowPage() {
   const me = useQuery(api.users.me);
   const allowed = me ? canViewSchoolAdmin(me) : false;
-  const canEdit = me ? isSchoolAdmin(me) : false;
+  const canMoveFunds =
+    me?.role === "super_admin" &&
+    me.staffRole !== "data_entry" &&
+    me.staffRole !== "observer";
   const summary = useQuery(api.cashFlow.summary, allowed ? {} : "skip");
   const addFund = useMutation(api.cashFlow.addFund);
+  const takeFund = useMutation(api.cashFlow.takeFund);
   const [creditMonth, setCreditMonth] = useState<string | null>(null);
   const [debitMonth, setDebitMonth] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [creditSeries, setCreditSeries] = useState<CreditSource | null>(null);
+  const [debitSeries, setDebitSeries] = useState<ExpenseKind | null>(null);
+  const [creditCategory, setCreditCategory] = useState<CreditSource | null>(null);
+  const [debitCategory, setDebitCategory] = useState<ExpenseKind | null>(null);
+  const [action, setAction] = useState<"add" | "take" | null>(null);
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(todayInIndia);
   const [note, setNote] = useState("");
   const [mode, setMode] = useState<PaymentMode>("cash");
   const [saving, setSaving] = useState(false);
 
-  function openForm() {
+  function openForm(next: "add" | "take") {
     setAmount("");
     setDate(todayInIndia());
     setNote("");
     setMode("cash");
-    setOpen(true);
+    setAction(next);
   }
 
   async function onSave(event?: React.FormEvent) {
@@ -1282,14 +1585,20 @@ export default function CashFlowPage() {
     }
     setSaving(true);
     try {
-      await addFund({
+      const payload = {
         amount: parsedAmount,
         date: parsedDate,
         mode,
         ...(text ? { note: text } : {}),
-      });
-      toast.success("Fund added");
-      setOpen(false);
+      };
+      if (action === "take") {
+        await takeFund(payload);
+        toast.success("Fund taken");
+      } else {
+        await addFund(payload);
+        toast.success("Fund added");
+      }
+      setAction(null);
     } catch (error) {
       toast.error(mutationResult(error).message);
     } finally {
@@ -1320,31 +1629,117 @@ export default function CashFlowPage() {
   const debitMonths = debitMonthSeries(summary.movements);
   const selectedCredit = creditMonths.find((point) => point.month === creditMonth);
   const selectedDebit = debitMonths.find((point) => point.month === debitMonth);
+  const activeCreditCategory = selectedCredit ? creditCategory : null;
+  const activeDebitCategory = selectedDebit ? debitCategory : null;
+  const creditCategoryMeta = CREDIT_SOURCES.find(
+    (item) => item.source === activeCreditCategory,
+  );
+  const debitCategoryMeta = EXPENSE_KINDS.find(
+    (item) => item.kind === activeDebitCategory,
+  );
+  const creditSeriesMeta = CREDIT_SOURCES.find((item) => item.source === creditSeries);
+  const debitSeriesMeta = EXPENSE_KINDS.find((item) => item.kind === debitSeries);
   const creditLabel = selectedCredit?.label;
   const debitLabel = selectedDebit?.label;
+  const creditedTotal = selectedCredit
+    ? activeCreditCategory
+      ? creditPart(selectedCredit, activeCreditCategory)
+      : creditTotal(selectedCredit)
+    : creditSeriesMeta
+      ? sumAmounts(
+          summary.movements.filter(
+            (row) => creditSourceOf(row) === creditSeriesMeta.source,
+          ),
+        )
+      : summary.credited;
+  const debitedTotal = selectedDebit
+    ? activeDebitCategory
+      ? debitPart(selectedDebit, activeDebitCategory)
+      : debitTotal(selectedDebit)
+    : debitSeriesMeta
+      ? sumAmounts(
+          summary.movements.filter(
+            (row) => expenseKindOf(row) === debitSeriesMeta.kind,
+          ),
+        )
+      : summary.debited;
   const movements = summary.movements.filter((movement) => {
-    if (!creditMonth && !debitMonth) {
+    if (!creditMonth && !debitMonth && !creditSeries && !debitSeries) {
       return true;
     }
     const month = movement.date.slice(0, 7);
-    if (creditMonth && movement.direction === "credit" && month === creditMonth) {
-      return true;
-    }
-    if (debitMonth && movement.direction === "debit" && month === debitMonth) {
-      return true;
-    }
-    return false;
+    const creditMatch = creditMonth
+      ? movement.direction === "credit" &&
+        month === creditMonth &&
+        (!activeCreditCategory || creditSourceOf(movement) === activeCreditCategory)
+      : Boolean(creditSeries && creditSourceOf(movement) === creditSeries);
+    const debitMatch = debitMonth
+      ? movement.direction === "debit" &&
+        month === debitMonth &&
+        (!activeDebitCategory || expenseKindOf(movement) === activeDebitCategory)
+      : Boolean(debitSeries && expenseKindOf(movement) === debitSeries);
+    return creditMatch || debitMatch;
   });
+  const creditNote = creditLabel
+    ? creditCategoryMeta
+      ? `${creditCategoryMeta.label} in ${creditLabel}`
+      : `Credits in ${creditLabel}`
+    : creditSeriesMeta
+      ? creditSeriesMeta.label
+      : null;
+  const debitNote = debitLabel
+    ? debitCategoryMeta
+      ? `${debitCategoryMeta.label} in ${debitLabel}`
+      : `Debits in ${debitLabel}`
+    : debitSeriesMeta
+      ? debitSeriesMeta.label
+      : null;
   const movementNote =
-    creditLabel && debitLabel
-      ? creditMonth === debitMonth
-        ? `Movements in ${creditLabel}.`
-        : `Credits in ${creditLabel} and debits in ${debitLabel}.`
-      : creditLabel
-        ? `Credits in ${creditLabel}.`
-        : debitLabel
-          ? `Debits in ${debitLabel}.`
+    creditNote && debitNote
+      ? `${creditNote} and ${debitNote.charAt(0).toLowerCase()}${debitNote.slice(1)}.`
+      : creditNote
+        ? `${creditNote}.`
+        : debitNote
+          ? `${debitNote}.`
           : "Newest first.";
+  const movementEmpty =
+    activeCreditCategory && creditLabel && !debitMonth
+      ? `${CREDIT_RECORD_EMPTY[activeCreditCategory]} in ${creditLabel}.`
+      : activeDebitCategory && debitLabel && !creditMonth
+        ? `${DEBIT_RECORD_EMPTY[activeDebitCategory]} in ${debitLabel}.`
+        : !creditMonth && !debitMonth && creditSeries && !debitSeries
+          ? `${CREDIT_RECORD_EMPTY[creditSeries]}.`
+          : !creditMonth && !debitMonth && debitSeries && !creditSeries
+            ? `${DEBIT_RECORD_EMPTY[debitSeries]}.`
+            : creditMonth || debitMonth
+              ? "No movements in the selected month."
+              : "No money movements yet.";
+
+  function onCreditMonth(month: string | null) {
+    setCreditMonth(month);
+    setCreditCategory(null);
+  }
+
+  function onDebitMonth(month: string | null) {
+    setDebitMonth(month);
+    setDebitCategory(null);
+  }
+
+  function onCreditCategory(source: CreditSource) {
+    setCreditCategory((current) => (current === source ? null : source));
+  }
+
+  function onDebitCategory(kind: ExpenseKind) {
+    setDebitCategory((current) => (current === kind ? null : kind));
+  }
+
+  function onCreditSeries(source: CreditSource) {
+    setCreditSeries((current) => (current === source ? null : source));
+  }
+
+  function onDebitSeries(kind: ExpenseKind) {
+    setDebitSeries((current) => (current === kind ? null : kind));
+  }
 
   return (
     <div className="space-y-6">
@@ -1356,15 +1751,20 @@ export default function CashFlowPage() {
             total debited.
           </p>
         </div>
-        {canEdit ? (
-          <Button type="button" onClick={openForm}>
-            Add fund
-          </Button>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Read-only. Observers cannot add funds.
-          </p>
-        )}
+        {canMoveFunds ? (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => openForm("add")}>
+              Add fund
+            </Button>
+            <Button
+              type="button"
+              className="bg-red-700 text-white hover:bg-red-700/80 dark:bg-red-600 dark:hover:bg-red-600/80"
+              onClick={() => openForm("take")}
+            >
+              Take fund
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <div className="grid items-stretch gap-4 sm:grid-cols-3">
@@ -1374,10 +1774,16 @@ export default function CashFlowPage() {
               <div>
                 <CardDescription>Total credited</CardDescription>
                 <CardTitle className="text-green-700 dark:text-green-400">
-                  {money(summary.credited)}
+                  {money(creditedTotal)}
                 </CardTitle>
               </div>
-              {selectedCredit ? <CreditBreakdown point={selectedCredit} /> : null}
+              {selectedCredit ? (
+                <CreditBreakdown
+                  point={selectedCredit}
+                  selected={activeCreditCategory}
+                  onSelect={onCreditCategory}
+                />
+              ) : null}
             </div>
           </CardHeader>
           <CardContent className="flex-1">
@@ -1385,7 +1791,10 @@ export default function CashFlowPage() {
               points={creditMonths}
               rows={summary.movements}
               selectedMonth={creditMonth}
-              onSelectMonth={setCreditMonth}
+              onSelectMonth={onCreditMonth}
+              series={creditSeries}
+              onSelectSeries={onCreditSeries}
+              category={activeCreditCategory}
             />
           </CardContent>
         </Card>
@@ -1395,10 +1804,16 @@ export default function CashFlowPage() {
               <div>
                 <CardDescription>Total debited</CardDescription>
                 <CardTitle className="text-red-700 dark:text-red-400">
-                  {money(summary.debited)}
+                  {money(debitedTotal)}
                 </CardTitle>
               </div>
-              {selectedDebit ? <DebitBreakdown point={selectedDebit} /> : null}
+              {selectedDebit ? (
+                <DebitBreakdown
+                  point={selectedDebit}
+                  selected={activeDebitCategory}
+                  onSelect={onDebitCategory}
+                />
+              ) : null}
             </div>
           </CardHeader>
           <CardContent className="flex-1">
@@ -1406,7 +1821,10 @@ export default function CashFlowPage() {
               points={debitMonths}
               rows={summary.movements}
               selectedMonth={debitMonth}
-              onSelectMonth={setDebitMonth}
+              onSelectMonth={onDebitMonth}
+              series={debitSeries}
+              onSelectSeries={onDebitSeries}
+              category={activeDebitCategory}
             />
           </CardContent>
         </Card>
@@ -1443,11 +1861,7 @@ export default function CashFlowPage() {
         </CardHeader>
         <CardContent>
           {movements.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {creditMonth || debitMonth
-                ? "No movements in the selected month."
-                : "No money movements yet."}
-            </p>
+            <p className="text-sm text-muted-foreground">{movementEmpty}</p>
           ) : (
             <Table>
               <TableHeader>
@@ -1483,12 +1897,23 @@ export default function CashFlowPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={action !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setAction(null);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add fund</DialogTitle>
+            <DialogTitle>
+              {action === "take" ? "Take fund" : "Add fund"}
+            </DialogTitle>
             <DialogDescription>
-              Record money added to the school that is not a fee payment.
+              {action === "take"
+                ? "Record money taken out of the school that is not an expense."
+                : "Record money added to the school that is not a fee payment."}
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-4" onSubmit={(event) => void onSave(event)}>
@@ -1545,12 +1970,16 @@ export default function CashFlowPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setOpen(false)}
+                onClick={() => setAction(null)}
               >
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? "Saving…" : "Add fund"}
+                {saving
+                  ? "Saving…"
+                  : action === "take"
+                    ? "Take fund"
+                    : "Add fund"}
               </Button>
             </DialogFooter>
           </form>

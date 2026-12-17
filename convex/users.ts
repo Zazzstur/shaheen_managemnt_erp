@@ -23,6 +23,7 @@ import {
   allTimetableSlots,
   assistantIdsOf,
 } from "./lib/timetableAssistants";
+import { clearPendingStaffAppeal, raiseAppeal } from "./lib/appeals";
 import { parseEmployment } from "./staff";
 import {
   staffRoleValidator,
@@ -448,30 +449,21 @@ export const timetableClassesByTeacher = query({
   },
 });
 
-export const deleteTeacher = mutation({
-  args: { userId: v.id("users") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const admin = await requireSuperAdmin(ctx);
-    if (admin._id === args.userId) {
-      throw new ConvexError("You cannot delete your own account");
-    }
-    const target = await ctx.db.get("users", args.userId);
-    if (!target || target.role !== "teacher") {
-      throw new ConvexError("Only teacher logins can be deleted");
-    }
-
-    const assignedSlots = await timetableSlotsForUser(ctx, args.userId);
+export async function removeTeacherAccount(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+) {
+  const assignedSlots = await timetableSlotsForUser(ctx, userId);
     for (const slot of assignedSlots) {
       const assistantTeacherIds = assistantIdsOf(slot).filter(
-        (assistantId) => assistantId !== args.userId,
+        (assistantId) => assistantId !== userId,
       );
       await ctx.db.replace("timetables", slot._id, {
         classId: slot.classId,
         dayOfWeek: slot.dayOfWeek,
         periodNumber: slot.periodNumber,
         subjectId: slot.subjectId,
-        ...(slot.teacherId && slot.teacherId !== args.userId
+        ...(slot.teacherId && slot.teacherId !== userId
           ? { teacherId: slot.teacherId }
           : {}),
         ...(assistantTeacherIds.length > 0 ? { assistantTeacherIds } : {}),
@@ -480,21 +472,21 @@ export const deleteTeacher = mutation({
 
     const absences = await ctx.db
       .query("teacherAbsences")
-      .filter((q) => q.eq(q.field("teacherId"), args.userId))
+      .filter((q) => q.eq(q.field("teacherId"), userId))
       .take(300);
     for (const absence of absences) {
       await ctx.db.delete("teacherAbsences", absence._id);
     }
     const attendance = await ctx.db
       .query("staffAttendance")
-      .filter((q) => q.eq(q.field("teacherId"), args.userId))
+      .filter((q) => q.eq(q.field("teacherId"), userId))
       .take(300);
     for (const row of attendance) {
       await ctx.db.delete("staffAttendance", row._id);
     }
     const covers = await ctx.db
       .query("freeClassCovers")
-      .filter((q) => q.eq(q.field("coverTeacherId"), args.userId))
+      .filter((q) => q.eq(q.field("coverTeacherId"), userId))
       .take(300);
     for (const cover of covers) {
       await ctx.db.delete("freeClassCovers", cover._id);
@@ -502,7 +494,7 @@ export const deleteTeacher = mutation({
 
     const accounts = await ctx.db
       .query("authAccounts")
-      .withIndex("userIdAndProvider", (q) => q.eq("userId", args.userId))
+      .withIndex("userIdAndProvider", (q) => q.eq("userId", userId))
       .take(20);
     for (const account of accounts) {
       const codes = await ctx.db
@@ -516,7 +508,7 @@ export const deleteTeacher = mutation({
     }
     const sessions = await ctx.db
       .query("authSessions")
-      .withIndex("userId", (q) => q.eq("userId", args.userId))
+      .withIndex("userId", (q) => q.eq("userId", userId))
       .take(20);
     for (const session of sessions) {
       const tokens = await ctx.db
@@ -531,13 +523,40 @@ export const deleteTeacher = mutation({
 
     const salaries = await ctx.db
       .query("staffSalaries")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .withIndex("by_user", (q) => q.eq("userId", userId))
       .take(200);
     for (const salary of salaries) {
       await ctx.db.delete("staffSalaries", salary._id);
     }
 
-    await ctx.db.delete("users", args.userId);
+    await ctx.db.delete("users", userId);
+}
+
+export const deleteTeacher = mutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const admin = await requireSuperAdmin(ctx);
+    if (admin._id === args.userId) {
+      throw new ConvexError("You cannot delete your own account");
+    }
+    const target = await ctx.db.get("users", args.userId);
+    if (!target || target.role !== "teacher") {
+      throw new ConvexError("Only teacher logins can be deleted");
+    }
+    if (admin.role === "admin") {
+      const name = target.name?.trim() || target.email?.trim() || "This teacher";
+      await clearPendingStaffAppeal(ctx, target._id, "removal");
+      await raiseAppeal(ctx, {
+        kind: "removal",
+        status: "pending",
+        summary: `Appeal to remove ${name}.`,
+        raisedBy: admin._id,
+        staffUserId: target._id,
+      });
+      return null;
+    }
+    await removeTeacherAccount(ctx, args.userId);
     return null;
   },
 });

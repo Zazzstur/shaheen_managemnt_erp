@@ -253,6 +253,8 @@ export default function DashboardPage() {
   }
 
   const role = isSchoolAdmin(me) ? "super_admin" : me.role;
+  // Super admin sees the header and pulse only. Admin still sees every shortcut group.
+  const groups = me.role === "super_admin" ? [] : GROUPS;
   const roleLabel =
     me.staffRole === "data_entry"
       ? "data entry"
@@ -271,7 +273,7 @@ export default function DashboardPage() {
         <p className="text-sm text-muted-foreground capitalize">{roleLabel}</p>
       </div>
       <DashboardOverview />
-      {GROUPS.map((group) => {
+      {groups.map((group) => {
         const links = group.links.filter((link) => {
           return canOpenNavItem(link, role, me.staffRole);
         });

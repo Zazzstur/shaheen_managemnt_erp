@@ -1,10 +1,9 @@
 import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
-import { QueryCtx, mutation, query } from "./_generated/server";
+import { MutationCtx, QueryCtx, mutation, query } from "./_generated/server";
 import {
   isIsoDate,
-  rejectObserver,
-  requireSchoolAdmin,
+  requireExactSuperAdmin,
   requireSchoolViewer,
 } from "./lib/auth";
 import { studentName } from "./lib/studentName";
@@ -25,6 +24,7 @@ const expenseKindValidator = v.union(
   v.literal("office"),
   v.literal("fuel"),
   v.literal("stock"),
+  v.literal("taken"),
 );
 
 const movementValidator = v.object({
@@ -81,7 +81,7 @@ type PaymentMode = "cash" | "online";
 
 type CreditSource = "fee" | "transport" | "fund";
 
-type ExpenseKind = "salary" | "office" | "fuel" | "stock";
+type ExpenseKind = "salary" | "office" | "fuel" | "stock" | "taken";
 
 type Movement = {
   id: string;
@@ -194,14 +194,19 @@ export const summary = query({
 
     for (const fund of funds) {
       const note = fund.note?.trim();
+      const taken = fund.direction === "debit";
       add({
         id: `fund:${fund._id}`,
         date: fund.date,
-        description: note ? `Fund — ${note}` : "Fund",
-        direction: "credit",
+        description: note
+          ? `${taken ? "Fund taken" : "Fund"} — ${note}`
+          : taken
+            ? "Fund taken"
+            : "Fund",
+        direction: taken ? "debit" : "credit",
         amount: fund.amount,
         mode: storedMode(fund.mode),
-        source: "fund",
+        ...(taken ? { expense: "taken" as const } : { source: "fund" as const }),
         created: fund._creationTime,
       });
     }
@@ -279,33 +284,57 @@ export const summary = query({
   },
 });
 
-export const addFund = mutation({
+const fundArgs = {
+  amount: v.number(),
+  date: v.string(),
+  note: v.optional(v.string()),
+  mode: paymentModeValidator,
+};
+
+async function recordFund(
+  ctx: MutationCtx,
   args: {
-    amount: v.number(),
-    date: v.string(),
-    note: v.optional(v.string()),
-    mode: paymentModeValidator,
+    amount: number;
+    date: string;
+    note?: string;
+    mode: "cash" | "online";
   },
+  direction: "credit" | "debit",
+) {
+  const user = await requireExactSuperAdmin(ctx);
+  assertAmount(args.amount);
+  assertDate(args.date);
+  const note = args.note?.trim() ?? "";
+  if (note.length > MAX_NOTE) {
+    throw new ConvexError("Note is too long");
+  }
+  if (args.mode !== "cash" && args.mode !== "online") {
+    throw new ConvexError("Choose a payment mode: cash or online");
+  }
+  await ctx.db.insert("schoolFunds", {
+    amount: args.amount,
+    date: args.date,
+    mode: args.mode,
+    ...(note ? { note } : {}),
+    ...(direction === "debit" ? { direction: "debit" as const } : {}),
+    enteredBy: user._id,
+  });
+}
+
+export const addFund = mutation({
+  args: fundArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireSchoolAdmin(ctx);
-    rejectObserver(user);
-    assertAmount(args.amount);
-    assertDate(args.date);
-    const note = args.note?.trim() ?? "";
-    if (note.length > MAX_NOTE) {
-      throw new ConvexError("Note is too long");
-    }
-    if (args.mode !== "cash" && args.mode !== "online") {
-      throw new ConvexError("Choose a payment mode: cash or online");
-    }
-    await ctx.db.insert("schoolFunds", {
-      amount: args.amount,
-      date: args.date,
-      mode: args.mode,
-      ...(note ? { note } : {}),
-      enteredBy: user._id,
-    });
+    await recordFund(ctx, args, "credit");
+    return null;
+  },
+});
+
+export const takeFund = mutation({
+  args: fundArgs,
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await recordFund(ctx, args, "debit");
     return null;
   },
 });

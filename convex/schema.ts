@@ -475,11 +475,35 @@ export default defineSchema({
     .index("by_student", ["studentId"])
     .index("by_group", ["groupId"]),
 
+  appeals: defineTable({
+    kind: v.union(
+      v.literal("discount"),
+      v.literal("salary"),
+      v.literal("removal"),
+    ),
+    summary: v.string(),
+    status: v.optional(
+      v.union(v.literal("pending"), v.literal("accepted"), v.literal("rejected")),
+    ),
+    bracketId: v.optional(v.id("discountBrackets")),
+    proposedSalary: v.optional(v.number()),
+    proposedJoiningDate: v.optional(v.string()),
+    raisedBy: v.id("users"),
+    studentId: v.optional(v.id("students")),
+    staffUserId: v.optional(v.id("users")),
+    createdAt: v.number(),
+  })
+    .index("by_status", ["status"])
+    .index("by_kind", ["kind"])
+    .index("by_student", ["studentId"])
+    .index("by_staff", ["staffUserId"]),
+
   schoolFunds: defineTable({
     amount: v.number(),
     date: v.string(),
     note: v.optional(v.string()),
     mode: v.optional(v.union(v.literal("cash"), v.literal("online"))),
+    direction: v.optional(v.union(v.literal("credit"), v.literal("debit"))),
     enteredBy: v.id("users"),
   }).index("by_date", ["date"]),
 

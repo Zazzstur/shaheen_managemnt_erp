@@ -7,7 +7,11 @@ import { Id } from "@convex/_generated/dataModel";
 import { ChevronDown, ChevronRight, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { mutationResult } from "@/lib/result";
-import { canViewSchoolAdmin, isSchoolAdmin } from "@/lib/access";
+import {
+  canViewSchoolAdmin,
+  isOfficeAccount,
+  isSchoolAdmin,
+} from "@/lib/access";
 import { downloadCsv } from "@/lib/downloadCsv";
 import { parseStudentCsv, studentCsvTemplate } from "@/lib/studentCsv";
 import { Button } from "@/components/ui/button";
@@ -45,6 +49,13 @@ function money(value: number) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+function ageLabel(years: number | null) {
+  if (years == null) {
+    return "—";
+  }
+  return years === 1 ? "1 year" : `${years} years`;
 }
 
 function feeBadge(status: "paid" | "due" | "none") {
@@ -87,7 +98,9 @@ export default function StudentsDirectoryPage() {
   const convex = useConvex();
   const [downloading, setDownloading] = useState(false);
 
-  const canView = me?.role === "super_admin" || me?.role === "teacher";
+  const canView = Boolean(
+    me && (isOfficeAccount(me) || me.role === "teacher"),
+  );
   const viewAdmin = me ? canViewSchoolAdmin(me) : false;
   const canEnroll = me ? isSchoolAdmin(me) : false;
   const isTeacher = me?.role === "teacher" && !viewAdmin;
@@ -297,21 +310,6 @@ export default function StudentsDirectoryPage() {
         <Card>
           <CardHeader>
             <CardTitle>Bulk upload</CardTitle>
-            <CardDescription>
-              Download the CSV template and fill one student per row. Files
-              larger than 100 students upload in batches. A row uploads when
-              it has an admission number, student name, class, father name,
-              and father number. Leave every other column blank.
-              If a class name has more than one section, fill the section
-              column too. Filled optional columns are still checked: social
-              category is general, obc, sc, or st; affiliation is state, cbse,
-              icse, or other; transport required is yes or no; route must
-              match a route name on the Transport page, and stop needs a
-              route; gender is
-              female, male, or other. Date of birth can be YYYY-MM-DD or
-              DD-MM-YYYY. Put addresses that contain commas in quotes. If an
-              amount paid is entered, also enter the admission date.
-            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap gap-2">
@@ -491,6 +489,7 @@ export default function StudentsDirectoryPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Student</TableHead>
+                    <TableHead>Age</TableHead>
                     <TableHead>Parent</TableHead>
                     <TableHead>Parent number</TableHead>
                     <TableHead>Attendance</TableHead>
@@ -502,6 +501,7 @@ export default function StudentsDirectoryPage() {
                       <TableCell className="font-medium">
                         {row.studentName}
                       </TableCell>
+                      <TableCell>{ageLabel(row.ageYears)}</TableCell>
                       <TableCell>{row.guardianName ?? "—"}</TableCell>
                       <TableCell>{row.guardianPhone ?? "—"}</TableCell>
                       <TableCell>
@@ -537,6 +537,7 @@ export default function StudentsDirectoryPage() {
                 <TableRow>
                   <TableHead className="w-8" />
                   <TableHead>Student</TableHead>
+                  <TableHead>Age</TableHead>
                   <TableHead>Class</TableHead>
                   <TableHead>Fee</TableHead>
                   <TableHead>Paid</TableHead>
@@ -587,6 +588,7 @@ export default function StudentsDirectoryPage() {
                             </div>
                           </button>
                         </TableCell>
+                        <TableCell>{ageLabel(row.ageYears)}</TableCell>
                         <TableCell>{row.classLabel}</TableCell>
                         <TableCell>
                           <Badge variant="outline">
@@ -608,7 +610,7 @@ export default function StudentsDirectoryPage() {
                       </TableRow>
                       {expanded ? (
                         <TableRow key={`${row.studentId}-fees`}>
-                          <TableCell colSpan={7}>
+                          <TableCell colSpan={8}>
                             {row.invoices.length === 0 ? (
                               <p className="text-sm text-muted-foreground">
                                 No fee payment records for this student.

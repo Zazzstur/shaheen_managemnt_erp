@@ -3,6 +3,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import { Doc, Id } from "./_generated/dataModel";
 import {
   canViewSchoolAdmin,
+  requireExactSuperAdmin,
   requireRolesIncludingDataEntry,
   requireSuperAdmin,
 } from "./lib/auth";
@@ -11,6 +12,7 @@ import {
   assertRupeeBracketFitsFee,
   grossMonthlyAcademicFee,
 } from "./lib/discountBracket";
+import { raiseAppeal, rupees } from "./lib/appeals";
 import { studentName } from "./lib/studentName";
 
 const MAX_NAME = 60;
@@ -25,6 +27,7 @@ const assignedStudentValidator = v.object({
   classLabel: v.string(),
   fatherName: v.union(v.string(), v.null()),
   assignedAt: v.number(),
+  pending: v.optional(v.boolean()),
 });
 
 const bracketValidator = v.object({
@@ -148,6 +151,37 @@ export const list = query({
           assignedAt: assignment._creationTime,
         });
       }
+      if (visible === "all") {
+        const openAppeals = await ctx.db
+          .query("appeals")
+          .withIndex("by_kind", (q) => q.eq("kind", "discount"))
+          .take(200);
+        for (const appeal of openAppeals) {
+          if (
+            appeal.status !== "pending" ||
+            appeal.bracketId !== bracket._id ||
+            !appeal.studentId
+          ) {
+            continue;
+          }
+          if (students.some((row) => row.studentId === appeal.studentId)) {
+            continue;
+          }
+          const student = await ctx.db.get("students", appeal.studentId);
+          if (!student) {
+            continue;
+          }
+          students.push({
+            studentId: student._id,
+            studentName: studentName(student),
+            admissionNumber: student.admissionNumber,
+            classLabel: await classLabel(ctx, student.classId),
+            fatherName: recordedFatherName(student.guardianName),
+            assignedAt: appeal.createdAt,
+            pending: true,
+          });
+        }
+      }
       students.sort((left, right) =>
         left.studentName.localeCompare(right.studentName),
       );
@@ -179,6 +213,7 @@ export const searchStudents = query({
       fatherName: v.union(v.string(), v.null()),
       monthlyAcademicFee: v.number(),
       bracketName: v.optional(v.string()),
+      pendingBracketId: v.optional(v.id("discountBrackets")),
     }),
   ),
   handler: async (ctx, args) => {
@@ -213,6 +248,16 @@ export const searchStudents = query({
       const bracket = assignment
         ? await ctx.db.get("discountBrackets", assignment.bracketId)
         : null;
+      const openAppeals = await ctx.db
+        .query("appeals")
+        .withIndex("by_student", (q) => q.eq("studentId", student._id))
+        .take(20);
+      const pending = openAppeals.find(
+        (appeal) =>
+          appeal.kind === "discount" &&
+          appeal.status === "pending" &&
+          appeal.bracketId !== undefined,
+      );
       hits.push({
         studentId: student._id,
         studentName: name,
@@ -221,6 +266,7 @@ export const searchStudents = query({
         fatherName: recordedFatherName(student.guardianName),
         monthlyAcademicFee: grossMonthlyAcademicFee(classroom),
         ...(bracket ? { bracketName: bracket.name } : {}),
+        ...(pending?.bracketId ? { pendingBracketId: pending.bracketId } : {}),
       });
       if (hits.length >= 20) {
         break;
@@ -328,6 +374,47 @@ export const remove = mutation({
   },
 });
 
+export async function placeOnBracket(
+  ctx: MutationCtx,
+  bracketId: Id<"discountBrackets">,
+  studentId: Id<"students">,
+) {
+  const bracket = await ctx.db.get("discountBrackets", bracketId);
+  if (!bracket) {
+    throw new ConvexError("Discount bracket not found");
+  }
+  const student = await ctx.db.get("students", studentId);
+  if (!student || student.status !== "enrolled") {
+    throw new ConvexError("Student not found");
+  }
+  const classroom = await ctx.db.get("classes", student.classId);
+  if (!classroom) {
+    throw new ConvexError("Class not found for this student");
+  }
+  assertRupeeBracketFitsFee(bracket, classroom, studentName(student));
+  const existing = await ctx.db
+    .query("studentDiscountBrackets")
+    .withIndex("by_student", (q) => q.eq("studentId", student._id))
+    .take(5);
+  if (existing.length === 1 && existing[0].bracketId === bracket._id) {
+    return { bracket, student, already: true as const };
+  }
+  for (const row of existing) {
+    await ctx.db.delete("studentDiscountBrackets", row._id);
+  }
+  await ctx.db.insert("studentDiscountBrackets", {
+    studentId: student._id,
+    bracketId: bracket._id,
+  });
+  return { bracket, student, already: false as const };
+}
+
+function concessionText(bracket: { kind: "percent" | "amount"; value: number }) {
+  return bracket.kind === "percent"
+    ? `${bracket.value}% of the monthly academic fee`
+    : `${rupees(bracket.value)} off the monthly academic fee`;
+}
+
 export const assign = mutation({
   args: {
     bracketId: v.id("discountBrackets"),
@@ -335,37 +422,73 @@ export const assign = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireSuperAdmin(ctx);
-    const bracket = await ctx.db.get("discountBrackets", args.bracketId);
-    if (!bracket) {
-      throw new ConvexError("Discount bracket not found");
-    }
-    const student = await ctx.db.get("students", args.studentId);
-    if (!student || student.status !== "enrolled") {
-      throw new ConvexError("Student not found");
-    }
-    const classroom = await ctx.db.get("classes", student.classId);
-    if (!classroom) {
-      throw new ConvexError("Class not found for this student");
-    }
-    assertRupeeBracketFitsFee(bracket, classroom, studentName(student));
-    const existing = await ctx.db
-      .query("studentDiscountBrackets")
-      .withIndex("by_student", (q) => q.eq("studentId", student._id))
-      .take(5);
-    if (
-      existing.length === 1 &&
-      existing[0].bracketId === bracket._id
-    ) {
+    const user = await requireSuperAdmin(ctx);
+    if (user.role === "admin") {
+      const bracket = await ctx.db.get("discountBrackets", args.bracketId);
+      if (!bracket) {
+        throw new ConvexError("Discount bracket not found");
+      }
+      const student = await ctx.db.get("students", args.studentId);
+      if (!student || student.status !== "enrolled") {
+        throw new ConvexError("Student not found");
+      }
+      const classroom = await ctx.db.get("classes", student.classId);
+      if (!classroom) {
+        throw new ConvexError("Class not found for this student");
+      }
+      assertRupeeBracketFitsFee(bracket, classroom, studentName(student));
+      const current = await ctx.db
+        .query("studentDiscountBrackets")
+        .withIndex("by_student", (q) => q.eq("studentId", student._id))
+        .take(5);
+      if (current.length === 1 && current[0].bracketId === bracket._id) {
+        return null;
+      }
+      const open = await ctx.db
+        .query("appeals")
+        .withIndex("by_student", (q) => q.eq("studentId", student._id))
+        .take(20);
+      const pending = open.filter(
+        (appeal) => appeal.kind === "discount" && appeal.status === "pending",
+      );
+      if (pending.some((appeal) => appeal.bracketId === bracket._id)) {
+        return null;
+      }
+      for (const appeal of pending) {
+        await ctx.db.delete("appeals", appeal._id);
+      }
+      await raiseAppeal(ctx, {
+        kind: "discount",
+        status: "pending",
+        bracketId: bracket._id,
+        summary: `Appeal to give ${studentName(student)} ${bracket.name}: ${concessionText(bracket)}. ${bracket.reason}`,
+        raisedBy: user._id,
+        studentId: student._id,
+      });
       return null;
     }
-    for (const row of existing) {
-      await ctx.db.delete("studentDiscountBrackets", row._id);
+    await placeOnBracket(ctx, args.bracketId, args.studentId);
+    return null;
+  },
+});
+
+export const acceptAppeal = mutation({
+  args: { appealId: v.id("appeals") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireExactSuperAdmin(ctx);
+    const appeal = await ctx.db.get("appeals", args.appealId);
+    if (
+      !appeal ||
+      appeal.kind !== "discount" ||
+      appeal.status !== "pending" ||
+      !appeal.bracketId ||
+      !appeal.studentId
+    ) {
+      throw new ConvexError("This appeal is not waiting for a decision");
     }
-    await ctx.db.insert("studentDiscountBrackets", {
-      studentId: student._id,
-      bracketId: bracket._id,
-    });
+    await placeOnBracket(ctx, appeal.bracketId, appeal.studentId);
+    await ctx.db.patch("appeals", appeal._id, { status: "accepted" });
     return null;
   },
 });

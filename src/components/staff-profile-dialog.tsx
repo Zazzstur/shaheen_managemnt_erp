@@ -6,7 +6,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
-import { isSchoolAdmin } from "@/lib/access";
+import { isOfficeAccount, isSchoolAdmin } from "@/lib/access";
 import { mutationResult } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -155,10 +155,11 @@ export function StaffProfileDialog({
   const profile = useQuery(api.staff.profile, userId ? { userId } : "skip");
   const classes = useQuery(
     api.catalog.listClasses,
-    me?.role === "super_admin" ? {} : "skip",
+    me && isOfficeAccount(me) ? {} : "skip",
   );
   const updateProfile = useMutation(api.staff.updateProfile);
-  const canManageAccount = me?.role === "super_admin";
+  const canManageAccount = me ? isOfficeAccount(me) : false;
+  const appealMode = me?.role === "admin";
   const canEditProfile = me ? isSchoolAdmin(me) : false;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -230,7 +231,15 @@ export function StaffProfileDialog({
           ? { monthlySalary: salaryNumber, joiningDate }
           : {}),
       });
-      toast.success("Staff profile saved");
+      const salaryChanged =
+        appealMode &&
+        salaryNumber !== undefined &&
+        salaryNumber !== profile.monthlySalary;
+      toast.success(
+        salaryChanged
+          ? "Staff details saved. The salary change was sent to the super admin."
+          : "Staff profile saved",
+      );
       setEditing(false);
     } catch (error) {
       toast.error(mutationResult(error).message);
@@ -262,7 +271,13 @@ export function StaffProfileDialog({
               Cancel
             </Button>
             <Button type="button" size="sm" disabled={saving} onClick={() => void onSave()}>
-              {saving ? "Saving…" : "Save"}
+              {saving
+                ? "Saving…"
+                : appealMode &&
+                    salary.trim() !== "" &&
+                    Number(salary) !== profile?.monthlySalary
+                  ? "Appeal"
+                  : "Save"}
             </Button>
           </div>
         ) : (

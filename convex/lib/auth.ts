@@ -1,7 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { Doc, Id } from "../_generated/dataModel";
 import { MutationCtx, QueryCtx } from "../_generated/server";
-import { UserRole } from "./roles";
+import { isOfficeRole, UserRole } from "./roles";
 
 export async function getCurrentUser(
   ctx: QueryCtx | MutationCtx,
@@ -33,7 +33,10 @@ export async function requireRoles(
   roles: ReadonlyArray<UserRole>,
 ): Promise<Doc<"users">> {
   const user = await getCurrentUser(ctx);
-  if (!roles.includes(user.role)) {
+  const allowed =
+    roles.includes(user.role) ||
+    (isOfficeRole(user.role) && roles.some((role) => isOfficeRole(role)));
+  if (!allowed) {
     throw new Error("Unauthorized: insufficient role");
   }
   return user;
@@ -43,7 +46,7 @@ export function isSchoolAdmin(user: {
   role: string;
   staffRole?: string;
 }): boolean {
-  return user.role === "super_admin" || user.staffRole === "data_entry";
+  return isOfficeRole(user.role) || user.staffRole === "data_entry";
 }
 
 /** School admins and observers. Use for navigation, route access, and read queries. */
@@ -144,7 +147,7 @@ export async function assertStudentAccess(
     throw new Error("Student not found");
   }
 
-  if (user.role === "super_admin" || user.role === "teacher") {
+  if (isOfficeRole(user.role) || user.role === "teacher") {
     return student;
   }
 

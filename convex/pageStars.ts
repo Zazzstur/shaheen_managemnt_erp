@@ -95,7 +95,14 @@ function isInternalAppPath(path: string) {
 }
 
 function navRole(user: { role: string; staffRole?: string }) {
-  return user.staffRole === "data_entry" ? "super_admin" : user.role;
+  if (
+    user.staffRole === "data_entry" ||
+    user.role === "admin" ||
+    user.role === "super_admin"
+  ) {
+    return "super_admin";
+  }
+  return user.role;
 }
 
 const OFFICE_PREFIXES = [

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 
 export const userRoleValidator = v.union(
   v.literal("super_admin"),
+  v.literal("admin"),
   v.literal("teacher"),
   v.literal("student"),
   v.literal("parent"),

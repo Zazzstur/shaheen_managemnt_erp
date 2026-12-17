@@ -40,9 +40,15 @@ export const listTeachers = query({
       .take(200);
     const admins = await ctx.db
       .query("users")
+      .withIndex("by_role", (q) => q.eq("role", "admin"))
+      .take(50);
+    const superAdmins = await ctx.db
+      .query("users")
       .withIndex("by_role", (q) => q.eq("role", "super_admin"))
       .take(50);
-    return [...teachers, ...admins].filter((user) => isAssignableTeacher(user));
+    return [...teachers, ...admins, ...superAdmins].filter((user) =>
+      isAssignableTeacher(user),
+    );
   },
 });
 
@@ -173,9 +179,13 @@ export const listTimetableTeachers = query({
       .take(200);
     const admins = await ctx.db
       .query("users")
+      .withIndex("by_role", (q) => q.eq("role", "admin"))
+      .take(50);
+    const superAdmins = await ctx.db
+      .query("users")
       .withIndex("by_role", (q) => q.eq("role", "super_admin"))
       .take(50);
-    return [...teachers, ...admins]
+    return [...teachers, ...admins, ...superAdmins]
       .filter((teacher) => isAssignableTeacher(teacher))
       .map((teacher) => ({
         _id: teacher._id,
@@ -352,7 +362,9 @@ async function assertStaffTeacher(
   const teacher = await ctx.db.get("users", teacherId);
   if (
     !teacher ||
-    (teacher.role !== "teacher" && teacher.role !== "super_admin")
+    (teacher.role !== "teacher" &&
+      teacher.role !== "admin" &&
+      teacher.role !== "super_admin")
   ) {
     throw new Error("Teacher not found");
   }

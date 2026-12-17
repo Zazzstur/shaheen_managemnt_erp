@@ -2,7 +2,11 @@ export function isSchoolAdmin(user: {
   role: string;
   staffRole?: string;
 }): boolean {
-  return user.role === "super_admin" || user.staffRole === "data_entry";
+  return (
+    user.role === "admin" ||
+    user.role === "super_admin" ||
+    user.staffRole === "data_entry"
+  );
 }
 
 export function canViewSchoolAdmin(user: {

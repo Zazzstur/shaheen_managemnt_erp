@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { createAccount } from "@convex-dev/auth/server";
 import {
   action,
+  internalAction,
   internalMutation,
   internalQuery,
   mutation,
@@ -110,8 +111,12 @@ export const setRole = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const admin = await requireSuperAdmin(ctx);
-    if (admin._id === args.userId && args.role !== "super_admin") {
-      throw new Error("You cannot remove your own super admin role");
+    if (
+      admin._id === args.userId &&
+      args.role !== "admin" &&
+      args.role !== "super_admin"
+    ) {
+      throw new Error("You cannot remove your own admin role");
     }
     const target = await ctx.db.get("users", args.userId);
     if (!target) {
@@ -534,6 +539,97 @@ export const deleteTeacher = mutation({
 
     await ctx.db.delete("users", args.userId);
     return null;
+  },
+});
+
+export const renameSuperAdminsToAdmin = internalMutation({
+  args: { keepEmail: v.string() },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const keep = args.keepEmail.trim().toLowerCase();
+    const rows = await ctx.db
+      .query("users")
+      .withIndex("by_role", (q) => q.eq("role", "super_admin"))
+      .take(50);
+    let renamed = 0;
+    for (const user of rows) {
+      if ((user.email ?? "").trim().toLowerCase() === keep) {
+        continue;
+      }
+      await ctx.db.patch("users", user._id, { role: "admin" });
+      renamed += 1;
+    }
+    return renamed;
+  },
+});
+
+export const superAdminAccountState = internalMutation({
+  args: { email: v.string() },
+  returns: v.union(v.literal("missing"), v.literal("ready")),
+  handler: async (ctx, args) => {
+    const email = args.email.trim().toLowerCase();
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", email))
+      .unique();
+    if (!existing) {
+      return "missing";
+    }
+    if (existing.role !== "super_admin" || existing.status !== "active") {
+      await ctx.db.patch("users", existing._id, {
+        role: "super_admin",
+        status: "active",
+      });
+    }
+    return "ready";
+  },
+});
+
+export const provisionSuperAdmin = internalAction({
+  args: {
+    email: v.string(),
+    password: v.string(),
+    name: v.string(),
+  },
+  returns: v.object({
+    renamed: v.number(),
+    created: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<{ renamed: number; created: boolean }> => {
+    const email = args.email.trim().toLowerCase();
+    const name = args.name.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error("Enter a valid email");
+    }
+    if (args.password.length < 8) {
+      throw new Error("Password must be at least 8 characters");
+    }
+    if (!name) {
+      throw new Error("Name is required");
+    }
+    const renamed: number = await ctx.runMutation(
+      internal.users.renameSuperAdminsToAdmin,
+      {
+        keepEmail: email,
+      },
+    );
+    const state = await ctx.runMutation(internal.users.superAdminAccountState, {
+      email,
+    });
+    if (state === "ready") {
+      return { renamed, created: false };
+    }
+    await createAccount(ctx, {
+      provider: "password",
+      account: { id: email, secret: args.password },
+      profile: {
+        email,
+        name,
+        role: "super_admin",
+        status: "active",
+      },
+    });
+    return { renamed, created: true };
   },
 });
 

@@ -27,11 +27,15 @@ function displayName(user: { name?: string; email?: string }) {
 
 function isStaff(user: Doc<"users"> | null): user is Doc<"users"> {
   return (
-    user !== null && (user.role === "teacher" || user.role === "super_admin")
+    user !== null &&
+    (user.role === "teacher" || user.role === "admin" || user.role === "super_admin")
   );
 }
 
 function roleLabel(user: Doc<"users">) {
+  if (user.role === "admin") {
+    return "Admin";
+  }
   if (user.role === "super_admin") {
     return "Super admin";
   }
@@ -63,9 +67,13 @@ async function listStaff(ctx: QueryCtx | MutationCtx) {
     .take(200);
   const admins = await ctx.db
     .query("users")
+    .withIndex("by_role", (q) => q.eq("role", "admin"))
+    .take(50);
+  const superAdmins = await ctx.db
+    .query("users")
     .withIndex("by_role", (q) => q.eq("role", "super_admin"))
     .take(50);
-  return [...teachers, ...admins].sort((a, b) =>
+  return [...teachers, ...admins, ...superAdmins].sort((a, b) =>
     displayName(a).localeCompare(displayName(b)),
   );
 }

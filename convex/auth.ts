@@ -25,7 +25,9 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
       }
       const existing = await ctx.db.query("users").take(2);
       const hasAdmin = existing.some(
-        (user) => "role" in user && user.role === "super_admin",
+        (user) =>
+          "role" in user &&
+          (user.role === "super_admin" || user.role === "admin"),
       );
       if (!hasAdmin) {
         await ctx.db.patch(args.userId, {

@@ -70,7 +70,8 @@ function displayName(user: { name?: string; email?: string }) {
 
 function isStaffTeacher(user: Doc<"users"> | null): user is Doc<"users"> {
   return (
-    user !== null && (user.role === "teacher" || user.role === "super_admin")
+    user !== null &&
+    (user.role === "teacher" || user.role === "admin" || user.role === "super_admin")
   );
 }
 
@@ -81,9 +82,13 @@ async function listStaff(ctx: QueryCtx | MutationCtx) {
     .take(200);
   const admins = await ctx.db
     .query("users")
+    .withIndex("by_role", (q) => q.eq("role", "admin"))
+    .take(50);
+  const superAdmins = await ctx.db
+    .query("users")
     .withIndex("by_role", (q) => q.eq("role", "super_admin"))
     .take(50);
-    return [...teachers, ...admins]
+    return [...teachers, ...admins, ...superAdmins]
       .filter((user) => isAssignableTeacher(user))
       .sort((a, b) => displayName(a).localeCompare(displayName(b)));
 }

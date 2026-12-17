@@ -14,6 +14,7 @@ import {
   salarySchedule,
   type SalaryRate,
 } from "./lib/salaryHistory";
+import { isOfficeRole } from "./lib/roles";
 import { staffRoleValidator, userStatusValidator } from "./lib/validators";
 
 const MAX_MONTHLY_SALARY = 10_000_000;
@@ -38,6 +39,9 @@ function displayName(user: { name?: string; email?: string }) {
 }
 
 function roleLabel(user: Doc<"users">) {
+  if (user.role === "admin") {
+    return "Admin";
+  }
   if (user.role === "super_admin") {
     return "Super admin";
   }
@@ -172,9 +176,13 @@ async function listStaff(ctx: QueryCtx | MutationCtx) {
     .take(200);
   const admins = await ctx.db
     .query("users")
+    .withIndex("by_role", (q) => q.eq("role", "admin"))
+    .take(50);
+  const superAdmins = await ctx.db
+    .query("users")
     .withIndex("by_role", (q) => q.eq("role", "super_admin"))
     .take(50);
-  return [...teachers, ...admins].sort((a, b) =>
+  return [...teachers, ...admins, ...superAdmins].sort((a, b) =>
     displayName(a).localeCompare(displayName(b)),
   );
 }
@@ -214,7 +222,7 @@ export const setEmployment = mutation({
   handler: async (ctx, args) => {
     await requireSchoolAdmin(ctx);
     const target = await ctx.db.get("users", args.userId);
-    if (!target || (target.role !== "teacher" && target.role !== "super_admin")) {
+    if (!target || (target.role !== "teacher" && !isOfficeRole(target.role))) {
       throw new ConvexError("Staff member not found");
     }
     await saveEmployment(ctx, target, args.monthlySalary, args.joiningDate);
@@ -229,7 +237,7 @@ const profileValidator = v.object({
   name: v.string(),
   email: v.optional(v.string()),
   phone: v.optional(v.string()),
-  role: v.union(v.literal("teacher"), v.literal("super_admin")),
+  role: v.union(v.literal("teacher"), v.literal("admin"), v.literal("super_admin")),
   staffRole: v.optional(staffRoleValidator),
   roleLabel: v.string(),
   status: userStatusValidator,
@@ -276,7 +284,7 @@ async function labelsFor(ctx: QueryCtx | MutationCtx, user: Doc<"users">) {
 
 async function assertStaff(ctx: QueryCtx | MutationCtx, userId: Id<"users">) {
   const user = await ctx.db.get("users", userId);
-  if (!user || (user.role !== "teacher" && user.role !== "super_admin")) {
+  if (!user || (user.role !== "teacher" && !isOfficeRole(user.role))) {
     throw new ConvexError("Staff member not found");
   }
   return user;
@@ -311,8 +319,8 @@ export const profile = query({
     const user = await assertStaff(ctx, args.userId);
     const email = user.email?.trim();
     const phone = user.phone?.trim();
-    const role: "teacher" | "super_admin" =
-      user.role === "super_admin" ? "super_admin" : "teacher";
+    const role: "teacher" | "admin" | "super_admin" =
+      user.role === "admin" || user.role === "super_admin" ? user.role : "teacher";
     return {
       userId: user._id,
       name: displayName(user),
@@ -349,7 +357,7 @@ export const updateProfile = mutation({
   handler: async (ctx, args) => {
     const admin = await requireSchoolAdmin(ctx);
     const target = await assertStaff(ctx, args.userId);
-    const superAdmin = admin.role === "super_admin";
+    const superAdmin = isOfficeRole(admin.role);
     const name = args.name.trim();
     if (!name) {
       throw new ConvexError("Name is required");

@@ -813,7 +813,7 @@ function StaffAdmin({
                         ) : null}
                       </div>
                       ) : (
-                        <span>Super admin</span>
+                        <span>{user.role === "admin" ? "Admin" : "Super admin"}</span>
                       )}
                     </TableCell>
                     <TableCell className="text-right">

@@ -1,9 +1,14 @@
 export const USER_ROLES = [
   "super_admin",
+  "admin",
   "teacher",
   "student",
   "parent",
 ] as const;
+
+export function isOfficeRole(role: string) {
+  return role === "admin" || role === "super_admin";
+}
 
 export type UserRole = (typeof USER_ROLES)[number];
 

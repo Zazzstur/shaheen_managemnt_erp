@@ -588,7 +588,7 @@ export const todayHeadcount = query({
   ),
   handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
-    if (user.role !== "super_admin") {
+    if (user.role !== "admin" && user.role !== "super_admin") {
       return null;
     }
     if (!isIsoDate(args.date)) {

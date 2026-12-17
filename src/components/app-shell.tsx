@@ -221,6 +221,32 @@ const NAV_GROUPS = [
   },
 ] as const;
 
+const SUPER_ADMIN_NAV_GROUPS = [
+  {
+    label: "",
+    items: [
+      {
+        href: "/students",
+        label: "Student details",
+        icon: IdCard,
+        roles: ["super_admin", "teacher"],
+      },
+      {
+        href: "/admin/users",
+        label: "Staff management",
+        icon: Users,
+        roles: ["super_admin"],
+      },
+      {
+        href: "/cash-flow",
+        label: "Cash flow",
+        icon: Landmark,
+        roles: ["super_admin"],
+      },
+    ],
+  },
+] as const;
+
 const STUDENT_LINKS = [
   {
     href: "/students",
@@ -358,10 +384,10 @@ function pushStarItem(
 }
 
 function childLinksFor(item: { href: string; label: string }) {
-  if (item.href === "/students") {
+  if (item.href === "/students" && item.label === "Students") {
     return STUDENT_LINKS;
   }
-  if (item.label === "Staff management") {
+  if (item.label === "Staff management" && item.href === "/admin/users") {
     return STAFF_LINKS;
   }
   if (item.label === "Stock management") {
@@ -373,10 +399,21 @@ function childLinksFor(item: { href: string; label: string }) {
   return null;
 }
 
-function starNavItems() {
+function starNavItems(
+  groups: readonly {
+    items: readonly {
+      href: string;
+      label: string;
+      icon: NavIcon;
+      roles: readonly string[];
+      staffRoles?: readonly string[];
+      alsoStaffRoles?: readonly string[];
+    }[];
+  }[],
+) {
   const items: StarNavItem[] = [];
   const seen = new Set<string>();
-  for (const group of NAV_GROUPS) {
+  for (const group of groups) {
     for (const item of group.items) {
       const children = childLinksFor(item);
       const childOwnsHref = children?.some((child) => child.href === item.href);
@@ -394,7 +431,7 @@ function starNavItems() {
 }
 
 function navItemForPath(pathname: string) {
-  return starNavItems().find((item) => item.href === pathname);
+  return starNavItems(NAV_GROUPS).find((item) => item.href === pathname);
 }
 
 function NavItemLink({
@@ -884,21 +921,24 @@ function NavLinks({
   role,
   staffRole,
   starredPaths,
+  limited,
   onNavigate,
 }: {
   role: string;
   staffRole?: string;
   starredPaths: readonly string[];
+  limited?: boolean;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const groups = limited ? SUPER_ADMIN_NAV_GROUPS : NAV_GROUPS;
   const starred = new Set(starredPaths);
-  const pinned = starNavItems().filter(
+  const pinned = starNavItems(groups).filter(
     (item) => starred.has(item.href) && canOpenNavItem(item, role, staffRole),
   );
   return (
     <nav className="flex flex-col gap-4">
-      {NAV_GROUPS.map((group) => {
+      {groups.map((group) => {
         const items = group.items.filter((item) => {
           return canOpenNavItem(item, role, staffRole);
         });
@@ -907,11 +947,13 @@ function NavLinks({
         }
         return (
           <div key={group.label} className="flex flex-col gap-1">
-            <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.14em] text-sidebar-primary/80 uppercase">
-              {group.label}
-            </p>
+            {group.label ? (
+              <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.14em] text-sidebar-primary/80 uppercase">
+                {group.label}
+              </p>
+            ) : null}
             {items.map((item) => {
-              if (item.href === "/students") {
+              if (item.href === "/students" && item.label === "Students") {
                 return (
                   <StudentsNav
                     key={item.href}
@@ -941,7 +983,7 @@ function NavLinks({
                   />
                 );
               }
-              if (item.label === "Staff management") {
+              if (item.label === "Staff management" && item.href === "/admin/users" && !limited) {
                 return (
                   <StaffNav
                     key={item.href}
@@ -1033,9 +1075,16 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <div className="sidebar-nav-scroll mt-5 min-h-0 flex-1 overflow-y-auto">
         <NavLinks
-          role={user.staffRole === "data_entry" ? "super_admin" : user.role}
+          role={
+            user.staffRole === "data_entry" ||
+            user.role === "admin" ||
+            user.role === "super_admin"
+              ? "super_admin"
+              : user.role
+          }
           staffRole={user.staffRole}
           starredPaths={starredPaths ?? []}
+          limited={user.role === "super_admin"}
           onNavigate={onNavigate}
         />
       </div>

@@ -26,7 +26,11 @@ function canViewOfficeRecord(user: { role: string; staffRole?: string }) {
   if (user.staffRole === "data_entry") {
     return false;
   }
-  return user.role === "super_admin" || user.staffRole === "observer";
+  return (
+    user.role === "admin" ||
+    user.role === "super_admin" ||
+    user.staffRole === "observer"
+  );
 }
 
 function currentIstMonthIndex(now = Date.now()) {
@@ -57,7 +61,7 @@ function assertPastTestMonth(month: string) {
 
 async function requireMonthlyTestUser(ctx: QueryCtx | MutationCtx) {
   const user = await getCurrentUser(ctx);
-  if (user.role === "super_admin") {
+  if (user.role === "admin" || user.role === "super_admin") {
     return user;
   }
   if (
@@ -160,7 +164,10 @@ async function assertCanEnter(
   if (!onClass) {
     throw new ConvexError("This subject is not on the class timetable");
   }
-  if (user.role === "super_admin" && user.staffRole !== "data_entry") {
+  if (
+    (user.role === "admin" || user.role === "super_admin") &&
+    user.staffRole !== "data_entry"
+  ) {
     return { classroom, subject };
   }
   if (await teachesSubject(ctx, user._id, classId, subjectId)) {
@@ -197,7 +204,9 @@ export const entryOptions = query({
     const user = await requireMonthlyTestUser(ctx);
     if (
       user.staffRole !== "data_entry" &&
-      (user.role === "super_admin" || user.staffRole === "observer")
+      (user.role === "admin" ||
+        user.role === "super_admin" ||
+        user.staffRole === "observer")
     ) {
       return [];
     }
